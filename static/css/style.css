@@ -101,13 +101,18 @@ body {
 
 .new-box-form {
     display: grid;
-    grid-template-columns: 1.2fr 0.8fr 0.7fr 1fr auto;
+    grid-template-columns: 1.2fr 0.8fr 0.7fr 1fr auto auto;
     gap: 8px;
     margin-bottom: 12px;
 }
 
 .new-box-form.compact {
-    grid-template-columns: 1.1fr 0.8fr 0.7fr 1fr auto;
+    grid-template-columns: 1.1fr 0.8fr 0.7fr 1fr auto auto;
+}
+
+.new-box-form .suggest-preview {
+    grid-column: 1 / -1;
+    margin: 0;
 }
 
 .box-card,
