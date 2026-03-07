@@ -72,8 +72,9 @@ body {
 
 .box-list {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, 300px);
     gap: 14px;
+    justify-content: start;
 }
 
 .group-panel {
@@ -116,6 +117,11 @@ body {
     border-radius: 14px;
     padding: 14px;
     box-shadow: 0 3px 12px rgba(17, 32, 49, 0.05);
+}
+
+.box-card {
+    width: 300px;
+    min-height: 260px;
 }
 
 .box-card h3 {
@@ -278,6 +284,15 @@ td {
     .hero {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .box-list {
+        grid-template-columns: 1fr;
+    }
+
+    .box-card {
+        width: 100%;
+        min-height: auto;
     }
 
     .slot-grid,

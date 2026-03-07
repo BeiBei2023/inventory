@@ -261,6 +261,14 @@ def make_overview_rows(box: Box):
     return rows
 
 
+def box_sort_key(box: Box):
+    return (
+        (box.slot_prefix or "").upper(),
+        box.start_number if box.start_number is not None else 0,
+        box.name or "",
+    )
+
+
 def render_box_page(box: Box, error: str = "", notice: str = ""):
     slots = slot_data_for_box(box)
     bag_rows = bag_rows_for_box(box) if box.box_type == "bag" else []
@@ -278,7 +286,8 @@ def render_box_page(box: Box, error: str = "", notice: str = ""):
 
 @app.route("/")
 def index():
-    boxes = Box.query.order_by(Box.id.asc()).all()
+    boxes = Box.query.all()
+    boxes.sort(key=box_sort_key)
     groups = {key: [] for key in BOX_TYPES.keys()}
 
     for box in boxes:
