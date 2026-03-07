@@ -24,7 +24,7 @@
 
 			<form class="new-box-form" method="post" action="{{ url_for('create_box') }}">
 				<input type="hidden" name="box_type" value="{{ key }}">
-				<input type="text" name="name" placeholder="新增盒子名称" required>
+				<input type="text" name="name" placeholder="基础名称(自动拼范围)" required>
 				<input type="text" name="slot_prefix" placeholder="前缀(如A/B/C)">
 				<input type="number" name="start_number" min="0" value="1" placeholder="起始序号">
 				<input type="text" name="description" placeholder="备注(可选)">
@@ -61,8 +61,9 @@
 
 					<details class="box-overview">
 						<summary>设置（改名/前缀/起始号）</summary>
+						<p class="hint">输入基础名称后，系统会自动生成: 基础名称 + 编号范围。</p>
 						<form class="new-box-form compact" method="post" action="{{ url_for('update_box', box_id=item.box.id) }}">
-							<input type="text" name="name" value="{{ item.box.name }}" required>
+							<input type="text" name="name" value="{{ item.base_name }}" required>
 							<input type="text" name="slot_prefix" value="{{ item.box.slot_prefix }}" required>
 							<input type="number" name="start_number" min="0" value="{{ item.box.start_number }}" required>
 							<input type="text" name="description" value="{{ item.box.description or '' }}">
