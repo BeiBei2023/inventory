@@ -25,6 +25,8 @@
 			<form class="new-box-form" method="post" action="{{ url_for('create_box') }}">
 				<input type="hidden" name="box_type" value="{{ key }}">
 				<input type="text" name="name" placeholder="新增盒子名称" required>
+				<input type="text" name="slot_prefix" placeholder="前缀(如A/B/C)">
+				<input type="number" name="start_number" min="0" value="1" placeholder="起始序号">
 				<input type="text" name="description" placeholder="备注(可选)">
 				<button class="btn" type="submit">新增盒子</button>
 			</form>
@@ -34,8 +36,39 @@
 				<article class="box-card">
 					<h4>{{ item.box.name }}</h4>
 					<p>{{ item.box.description or '暂无描述' }}</p>
-					<p>已使用: {{ item.used_count }}/{{ item.box.slot_capacity }}</p>
-					<a class="btn" href="{{ url_for('view_box', box_id=item.box.id) }}">进入列表</a>
+					<p>编号前缀: {{ item.box.slot_prefix }} | 范围: {{ item.slot_range }}</p>
+					<p>已启用: {{ item.used_count }}/{{ item.box.slot_capacity }}</p>
+
+					<div class="card-actions">
+						<a class="btn" href="{{ url_for('view_box', box_id=item.box.id) }}">进入列表</a>
+						<form method="post" action="{{ url_for('delete_box', box_id=item.box.id) }}" onsubmit="return confirm('确认删除盒子及内部全部记录吗?')">
+							<button class="btn btn-danger" type="submit">删除</button>
+						</form>
+					</div>
+
+					<details class="box-overview">
+						<summary>概览（已启用序号和名称）</summary>
+						{% if item.overview_rows %}
+						<ul>
+							{% for row in item.overview_rows %}
+							<li>{{ row.slot_code }} - {{ row.name }} ({{ row.part_no }})</li>
+							{% endfor %}
+						</ul>
+						{% else %}
+						<p>暂无启用记录</p>
+						{% endif %}
+					</details>
+
+					<details class="box-overview">
+						<summary>设置（改名/前缀/起始号）</summary>
+						<form class="new-box-form compact" method="post" action="{{ url_for('update_box', box_id=item.box.id) }}">
+							<input type="text" name="name" value="{{ item.box.name }}" required>
+							<input type="text" name="slot_prefix" value="{{ item.box.slot_prefix }}" required>
+							<input type="number" name="start_number" min="0" value="{{ item.box.start_number }}" required>
+							<input type="text" name="description" value="{{ item.box.description or '' }}">
+							<button class="btn" type="submit">保存设置</button>
+						</form>
+					</details>
 				</article>
 				{% else %}
 				<p>当前分类还没有盒子，先新增一个。</p>

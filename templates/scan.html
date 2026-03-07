@@ -32,16 +32,19 @@
 							<th>名称</th>
 							<th>库存</th>
 							<th>位置</th>
+							<th>状态</th>
 							<th>操作</th>
 						</tr>
 					</thead>
 					<tbody>
-						{% for c in results %}
+						{% for row in results %}
+						{% set c = row.component %}
 						<tr>
 							<td>{{ c.part_no }}</td>
 							<td>{{ c.name }}</td>
 							<td>{{ c.quantity }}</td>
-							<td>盒 {{ c.box_id }} / 格 {{ c.slot_index }}</td>
+							<td>{{ row.box_name }} / {{ row.slot_code }}</td>
+							<td>{% if c.is_enabled %}启用{% else %}停用{% endif %}</td>
 							<td><a href="{{ url_for('edit_component', box_id=c.box_id, slot=c.slot_index) }}">编辑</a></td>
 						</tr>
 						{% endfor %}

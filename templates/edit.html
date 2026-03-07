@@ -8,7 +8,7 @@
 </head>
 <body>
 	<header class="hero slim">
-		<h1>{{ box.name }} - 格子 #{{ slot }}</h1>
+		<h1>{{ box.name }} - 编号 {{ slot_code }}</h1>
 		<a class="btn btn-light" href="{{ url_for('view_box', box_id=box.id) }}">返回宫格</a>
 	</header>
 
@@ -39,6 +39,10 @@
 				<input type="text" name="location" value="{{ component.location if component else '' }}">
 			</label>
 			<label class="full">
+				<input type="checkbox" name="is_enabled" value="1" {% if component is none or component.is_enabled %}checked{% endif %}>
+				启用该位
+			</label>
+			<label class="full">
 				备注
 				<textarea name="note" rows="3">{{ component.note if component else '' }}</textarea>
 			</label>
@@ -46,6 +50,11 @@
 			<div class="actions full">
 				<button class="btn" type="submit" name="action" value="save">保存</button>
 				{% if component %}
+				{% if component.is_enabled %}
+				<button class="btn btn-light" type="submit" name="action" value="toggle_disable">停用</button>
+				{% else %}
+				<button class="btn btn-light" type="submit" name="action" value="toggle_enable">启用</button>
+				{% endif %}
 				<button class="btn btn-danger" type="submit" name="action" value="delete" onclick="return confirm('确认清空该格子吗?')">删除</button>
 				{% endif %}
 			</div>

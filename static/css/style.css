@@ -100,9 +100,13 @@ body {
 
 .new-box-form {
     display: grid;
-    grid-template-columns: 1.2fr 1fr auto;
+    grid-template-columns: 1.2fr 0.8fr 0.7fr 1fr auto;
     gap: 8px;
     margin-bottom: 12px;
+}
+
+.new-box-form.compact {
+    grid-template-columns: 1.1fr 0.8fr 0.7fr 1fr auto;
 }
 
 .box-card,
@@ -120,6 +124,34 @@ body {
 
 .box-card h4 {
     margin: 0 0 6px;
+}
+
+.card-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.card-actions form {
+    margin: 0;
+}
+
+.box-overview {
+    margin-top: 8px;
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    padding: 8px;
+}
+
+.box-overview summary {
+    cursor: pointer;
+    color: var(--muted);
+}
+
+.box-overview ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
 }
 
 .slot-grid {
