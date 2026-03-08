@@ -15,6 +15,8 @@ app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DB_PATH}"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 db = SQLAlchemy(app)
 
+LOW_STOCK_THRESHOLD = 5
+
 
 BOX_TYPES = {
     "small_28": {
@@ -26,7 +28,7 @@ BOX_TYPES = {
     "medium_14": {
         "label": "14格中盒大盒",
         "default_capacity": 14,
-        "default_desc": "装十四个中等盒子（尺寸不固定）",
+        "default_desc": "14格中盒，内部摆放方向与28格不同",
         "default_prefix": "B",
     },
     "bag": {
@@ -185,32 +187,6 @@ def _parse_non_negative_int(raw_value: str, default_value: int = 0) -> int:
     return value
 
 
-def ensure_default_boxes() -> None:
-    defaults = [
-        ("默认28格大盒", "small_28"),
-        ("默认14格中盒", "medium_14"),
-        ("默认袋装清单", "bag"),
-    ]
-    changed = False
-    for box_name, box_type in defaults:
-        if Box.query.filter_by(name=box_name).first():
-            continue
-        meta = BOX_TYPES[box_type]
-        db.session.add(
-            Box(
-                name=box_name,
-                description=meta["default_desc"],
-                box_type=box_type,
-                slot_capacity=meta["default_capacity"],
-                slot_prefix=meta["default_prefix"],
-                start_number=1,
-            )
-        )
-        changed = True
-    if changed:
-        db.session.commit()
-
-
 def normalize_legacy_data() -> None:
     db.session.execute(
         db.text(
@@ -347,6 +323,7 @@ def render_box_page(box: Box, error: str = "", notice: str = ""):
         bag_rows=bag_rows,
         box_types=BOX_TYPES,
         slot_range=slot_range_label(box),
+        low_stock_threshold=LOW_STOCK_THRESHOLD,
         error=error,
         notice=notice,
     )
@@ -805,7 +782,6 @@ def bootstrap() -> None:
         db.create_all()
         ensure_schema()
         normalize_legacy_data()
-        ensure_default_boxes()
 
 
 bootstrap()

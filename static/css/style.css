@@ -18,6 +18,7 @@ body {
     font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     background: radial-gradient(circle at top right, #defff8, var(--bg) 42%);
     color: var(--text);
+    scroll-behavior: smooth;
 }
 
 .hero {
@@ -43,6 +44,52 @@ body {
     max-width: 1080px;
     margin: 18px auto;
     padding: 0 16px 28px;
+}
+
+.layout-shell {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+
+.catalog-sidebar {
+    position: sticky;
+    top: 16px;
+}
+
+.catalog-sidebar h2 {
+    margin-top: 0;
+    margin-bottom: 10px;
+}
+
+.catalog-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.catalog-nav a {
+    display: block;
+    text-decoration: none;
+    color: var(--text);
+    background: #f5fafc;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+}
+
+.catalog-nav a:hover {
+    border-color: #9ccfd1;
+    background: #ecfbf8;
+}
+
+.catalog-content {
+    min-width: 0;
+}
+
+.catalog-content > h2 {
+    margin-top: 0;
 }
 
 .btn {
@@ -79,6 +126,7 @@ body {
 
 .group-panel {
     margin-bottom: 16px;
+    scroll-margin-top: 20px;
 }
 
 .group-title-row {
@@ -101,18 +149,22 @@ body {
 
 .new-box-form {
     display: grid;
-    grid-template-columns: 1.2fr 0.8fr 0.7fr 1fr auto auto;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     gap: 8px;
     margin-bottom: 12px;
 }
 
 .new-box-form.compact {
-    grid-template-columns: 1.1fr 0.8fr 0.7fr 1fr auto auto;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
 }
 
 .new-box-form .suggest-preview {
     grid-column: 1 / -1;
     margin: 0;
+}
+
+.new-box-form button {
+    width: 100%;
 }
 
 .box-card,
@@ -127,6 +179,7 @@ body {
 .box-card {
     width: 300px;
     min-height: 260px;
+    overflow: hidden;
 }
 
 .box-card h3 {
@@ -171,8 +224,12 @@ body {
     gap: 10px;
 }
 
-.slot-grid-14 {
+.slot-grid-28-fixed {
     grid-template-columns: repeat(7, minmax(90px, 1fr));
+}
+
+.slot-grid-14-fixed {
+    grid-template-columns: repeat(2, minmax(160px, 1fr));
 }
 
 .slot-grid-bag {
@@ -195,6 +252,11 @@ body {
 .slot.filled {
     border-color: #9ccfd1;
     background: #ecfbf8;
+}
+
+.slot.low-stock {
+    border-color: #fda4af;
+    background: #fff1f2;
 }
 
 .slot-no {
@@ -291,6 +353,19 @@ td {
         align-items: flex-start;
     }
 
+    .layout-shell {
+        grid-template-columns: 1fr;
+    }
+
+    .catalog-sidebar {
+        position: static;
+    }
+
+    .catalog-nav {
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+
     .box-list {
         grid-template-columns: 1fr;
     }
@@ -301,7 +376,7 @@ td {
     }
 
     .slot-grid,
-    .slot-grid-14,
+    .slot-grid-14-fixed,
     .slot-grid-bag {
         grid-template-columns: repeat(4, minmax(70px, 1fr));
     }
