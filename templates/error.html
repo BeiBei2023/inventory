@@ -8,7 +8,10 @@
 </head>
 <body>
     <header class="hero slim">
-        <h1>{{ status_code }} - {{ title }}</h1>
+        <div>
+            <h1>{{ status_code }} - {{ title }}</h1>
+            <p>请检查输入参数后重试</p>
+        </div>
         <a class="btn btn-light" href="{{ url_for('index') }}">回到首页</a>
     </header>
 
