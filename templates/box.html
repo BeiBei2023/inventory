@@ -14,9 +14,10 @@
 		</div>
 		<nav class="hero-actions">
 			<a class="btn btn-light" href="{{ url_for('index') }}">返回首页</a>
+			<a class="btn btn-light" href="{{ url_for('type_page', box_type=box.box_type) }}">返回上一级容器</a>
+			<a class="btn btn-light" href="{{ url_for('search_page') }}">快速搜索</a>
 			<a class="btn btn-light" href="{{ url_for('stats_page') }}">统计页</a>
 			<a class="btn btn-light" href="{{ url_for('export_box_labels_csv', box_id=box.id) }}">导出打标CSV</a>
-			<a class="btn" href="{{ url_for('scan_page') }}">扫码/搜索</a>
 		</nav>
 	</header>
 

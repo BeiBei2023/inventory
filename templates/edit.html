@@ -13,6 +13,7 @@
 			<p>步骤: 填写核心字段 -> 检查数量 -> 保存</p>
 		</div>
 		<div class="hero-actions">
+			<a class="btn btn-light" href="{{ url_for('search_page', q=search_query) if search_query else url_for('search_page') }}">返回快速搜索</a>
 			<a class="btn btn-light" href="{{ url_for('stats_page') }}">统计页</a>
 			<a class="btn btn-light" href="{{ url_for('view_box', box_id=box.id) }}">返回宫格</a>
 		</div>
@@ -26,6 +27,7 @@
 		<div class="entry-shell">
 			<section class="entry-main">
 				<form class="panel form-grid" method="post">
+					<input type="hidden" name="q" value="{{ search_query or '' }}">
 					<label>
 						料号 *
 						<input type="text" name="part_no" required value="{{ component.part_no if component else '' }}" aria-label="料号" placeholder="如 STM32F103C8T6">

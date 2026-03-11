@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>编辑容器属性</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <header class="hero slim">
+        <div>
+            <h1>编辑容器属性</h1>
+            <p>修改容器名称、默认描述和默认前缀</p>
+        </div>
+        <div class="hero-actions">
+            <a class="btn btn-light" href="{{ url_for('types_page') }}">返回仓库概览</a>
+        </div>
+    </header>
+
+    <main class="container">
+        {% if error %}
+        <p class="alert">{{ error }}</p>
+        {% endif %}
+
+        <section class="panel">
+            <form class="form-grid" method="post">
+                <label>
+                    容器名称 *
+                    <input type="text" name="label" required value="{{ meta.label }}">
+                </label>
+                <label>
+                    默认前缀 *
+                    <input type="text" name="default_prefix" required value="{{ meta.default_prefix }}">
+                </label>
+                <label class="full">
+                    默认描述
+                    <input type="text" name="default_desc" value="{{ meta.default_desc }}">
+                </label>
+                <div class="actions full">
+                    <button class="btn" type="submit">保存属性</button>
+                    <a class="btn btn-light" href="{{ url_for('types_page') }}">取消</a>
+                </div>
+            </form>
+        </section>
+    </main>
+</body>
+</html>

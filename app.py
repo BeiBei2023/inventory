@@ -1,6 +1,8 @@
 import os
 import re
 import csv
+import json
+from copy import deepcopy
 from io import StringIO
 from datetime import datetime, timedelta
 
@@ -19,9 +21,10 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 db = SQLAlchemy(app)
 
 LOW_STOCK_THRESHOLD = 5
+BOX_TYPES_OVERRIDE_PATH = os.path.join(DB_DIR, "box_types.json")
 
 
-BOX_TYPES = {
+DEFAULT_BOX_TYPES = {
     "small_28": {
         "label": "28格小盒大盒",
         "default_capacity": 28,
@@ -34,6 +37,12 @@ BOX_TYPES = {
         "default_desc": "14格中盒，内部摆放方向与28格不同",
         "default_prefix": "B",
     },
+    "custom": {
+        "label": "自定义容器",
+        "default_capacity": 20,
+        "default_desc": "可按实际盒型设置格数与编号前缀",
+        "default_prefix": "C",
+    },
     "bag": {
         "label": "袋装清单",
         "default_capacity": 1,
@@ -41,6 +50,52 @@ BOX_TYPES = {
         "default_prefix": "BAG",
     },
 }
+
+BOX_TYPES = deepcopy(DEFAULT_BOX_TYPES)
+
+
+def _apply_box_type_overrides() -> None:
+    if not os.path.exists(BOX_TYPES_OVERRIDE_PATH):
+        return
+
+    try:
+        with open(BOX_TYPES_OVERRIDE_PATH, "r", encoding="utf-8") as f:
+            overrides = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return
+
+    if not isinstance(overrides, dict):
+        return
+
+    for key, value in overrides.items():
+        if key not in BOX_TYPES or not isinstance(value, dict):
+            continue
+
+        for field in ("label", "default_desc", "default_prefix"):
+            if field not in value:
+                continue
+            BOX_TYPES[key][field] = value[field]
+
+    # Keep bag list capacity fixed by domain rule.
+    BOX_TYPES["bag"]["default_capacity"] = 1
+
+
+def _save_box_type_overrides() -> None:
+    payload = {}
+    for key, defaults in DEFAULT_BOX_TYPES.items():
+        current = BOX_TYPES.get(key, defaults)
+        changed = {}
+        for field in ("label", "default_desc", "default_prefix"):
+            if current.get(field) != defaults.get(field):
+                changed[field] = current.get(field)
+        if changed:
+            payload[key] = changed
+
+    with open(BOX_TYPES_OVERRIDE_PATH, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+_apply_box_type_overrides()
 
 
 class Box(db.Model):
@@ -512,6 +567,7 @@ def event_type_label(event_type: str) -> str:
     labels = {
         "quick_inbound_add": "快速入库新增",
         "quick_inbound_merge": "快速入库合并",
+        "component_outbound": "快速出库",
         "component_save": "编辑保存",
         "component_enable": "启用元件",
         "component_disable": "停用元件",
@@ -581,11 +637,14 @@ def build_dashboard_context():
     low_stock_items = []
     for c in sorted(low_stock_components, key=lambda item: (item.quantity, item.name or ""))[:12]:
         box = box_by_id.get(c.box_id)
+        box_type_key = box.box_type if box and box.box_type in BOX_TYPES else "small_28"
         low_stock_items.append(
             {
                 "name": c.name,
                 "part_no": c.part_no,
                 "quantity": c.quantity,
+                "box_type": box_type_key,
+                "box_type_label": BOX_TYPES[box_type_key]["label"],
                 "box_name": box.name if box else f"盒 {c.box_id}",
                 "slot_code": slot_code_for_box(box, c.slot_index) if box else str(c.slot_index),
                 "edit_url": url_for("edit_component", box_id=c.box_id, slot=c.slot_index),
@@ -636,19 +695,82 @@ def index():
 @app.route("/types")
 def types_page():
     dashboard = build_dashboard_context()
+    notice = request.args.get("notice", "").strip()
+    error = request.args.get("error", "").strip()
+    category_stats_map = {item["key"]: item for item in dashboard["category_stats"]}
+    low_stock_groups = []
+
+    for key, meta in BOX_TYPES.items():
+        grouped_items = [
+            item
+            for item in dashboard["low_stock_items"]
+            if item.get("box_type") == key
+        ]
+        low_stock_groups.append(
+            {
+                "key": key,
+                "label": meta["label"],
+                "items": grouped_items,
+            }
+        )
+
     type_cards = []
     for key, meta in BOX_TYPES.items():
+        category_item = category_stats_map.get(key, {})
         type_cards.append(
             {
                 "key": key,
                 "label": meta["label"],
                 "desc": meta["default_desc"],
                 "count": len(dashboard["groups"].get(key, [])),
+                "item_count": int(category_item.get("item_count", 0)),
+                "quantity": int(category_item.get("quantity", 0)),
                 "url": url_for("type_page", box_type=key),
             }
         )
 
-    return render_template("types.html", type_cards=type_cards)
+    return render_template(
+        "types.html",
+        type_cards=type_cards,
+        stats=dashboard["stats"],
+        low_stock_groups=low_stock_groups,
+        notice=notice,
+        error=error,
+    )
+
+
+@app.route("/container-type/<box_type>/edit", methods=["GET", "POST"])
+def edit_container_type(box_type: str):
+    if box_type not in BOX_TYPES:
+        return bad_request("无效盒子类型", "")
+
+    meta = BOX_TYPES[box_type]
+    error = ""
+
+    if request.method == "POST":
+        label = request.form.get("label", "").strip()
+        default_desc = request.form.get("default_desc", "").strip()
+        default_prefix = request.form.get("default_prefix", "").strip().upper()
+
+        if not label:
+            error = "容器名称不能为空"
+        elif not default_prefix:
+            error = "默认前缀不能为空"
+
+        if not error:
+            meta["label"] = label
+            meta["default_desc"] = default_desc or DEFAULT_BOX_TYPES[box_type]["default_desc"]
+            meta["default_prefix"] = default_prefix
+
+            _save_box_type_overrides()
+            return redirect(url_for("types_page", notice="容器属性已更新"))
+
+    return render_template(
+        "type_edit.html",
+        box_type=box_type,
+        meta=meta,
+        error=error,
+    )
 
 
 @app.route("/type/<box_type>")
@@ -691,12 +813,24 @@ def create_box():
         return bad_request("起始序号必须是大于等于 0 的整数", box_type)
 
     meta = BOX_TYPES[box_type]
+    slot_capacity = meta["default_capacity"]
+    if box_type == "custom":
+        try:
+            slot_capacity = _parse_non_negative_int(
+                request.form.get("slot_capacity", str(meta["default_capacity"])),
+                meta["default_capacity"],
+            )
+        except ValueError:
+            return bad_request("格数必须是大于等于 1 的整数", box_type)
+        if slot_capacity < 1:
+            return bad_request("格数必须是大于等于 1 的整数", box_type)
+
     effective_prefix = slot_prefix or meta["default_prefix"]
     conflict, other_box = has_range_conflict(
         box_type=box_type,
         prefix=effective_prefix,
         start_number=start_number,
-        slot_capacity=meta["default_capacity"],
+        slot_capacity=slot_capacity,
     )
     if conflict:
         return bad_request(
@@ -710,7 +844,7 @@ def create_box():
         base_name=base_name,
         prefix=effective_prefix,
         start_number=start_number,
-        slot_capacity=meta["default_capacity"],
+        slot_capacity=slot_capacity,
     )
     final_name = make_unique_box_name(generated_name)
 
@@ -718,7 +852,7 @@ def create_box():
         name=final_name,
         description=description or meta["default_desc"],
         box_type=box_type,
-        slot_capacity=meta["default_capacity"],
+        slot_capacity=slot_capacity,
         slot_prefix=effective_prefix,
         start_number=start_number,
     )
@@ -745,12 +879,36 @@ def update_box(box_id: int):
     except ValueError:
         return bad_request("起始序号必须是大于等于 0 的整数", box.box_type)
 
+    slot_capacity = box.slot_capacity
+    if box.box_type == "custom":
+        try:
+            slot_capacity = _parse_non_negative_int(
+                request.form.get("slot_capacity", str(box.slot_capacity)),
+                box.slot_capacity,
+            )
+        except ValueError:
+            return bad_request("格数必须是大于等于 1 的整数", box.box_type)
+        if slot_capacity < 1:
+            return bad_request("格数必须是大于等于 1 的整数", box.box_type)
+
+        max_used_slot = (
+            db.session.query(db.func.max(Component.slot_index))
+            .filter_by(box_id=box.id)
+            .scalar()
+            or 0
+        )
+        if max_used_slot > slot_capacity:
+            return bad_request(
+                f"格数不能小于已使用位置 {max_used_slot}",
+                box.box_type,
+            )
+
     effective_prefix = slot_prefix or BOX_TYPES[box.box_type]["default_prefix"]
     conflict, other_box = has_range_conflict(
         box_type=box.box_type,
         prefix=effective_prefix,
         start_number=start_number,
-        slot_capacity=box.slot_capacity,
+        slot_capacity=slot_capacity,
         exclude_box_id=box.id,
     )
     if conflict:
@@ -765,13 +923,14 @@ def update_box(box_id: int):
         base_name=base_name,
         prefix=effective_prefix,
         start_number=start_number,
-        slot_capacity=box.slot_capacity,
+        slot_capacity=slot_capacity,
     )
 
     box.name = make_unique_box_name(generated_name, exclude_box_id=box.id)
     box.description = description or BOX_TYPES[box.box_type]["default_desc"]
     box.slot_prefix = effective_prefix
     box.start_number = start_number
+    box.slot_capacity = slot_capacity
     db.session.commit()
     return_to_type = parse_box_type_filter(request.form.get("return_to_type", ""))
     target_type = return_to_type if return_to_type != "all" else box.box_type
@@ -812,6 +971,17 @@ def suggest_start():
     box_id_raw = request.args.get("box_id", "").strip()
     exclude_box_id = None
     slot_capacity = BOX_TYPES[box_type]["default_capacity"]
+
+    if box_type == "custom" and not box_id_raw:
+        try:
+            slot_capacity = _parse_non_negative_int(
+                request.args.get("slot_capacity", str(slot_capacity)),
+                slot_capacity,
+            )
+        except ValueError:
+            return {"ok": False, "message": "格数必须是大于等于 1 的整数"}, 400
+        if slot_capacity < 1:
+            return {"ok": False, "message": "格数必须是大于等于 1 的整数"}, 400
 
     if box_id_raw:
         try:
@@ -1195,10 +1365,13 @@ def edit_component(box_id: int, slot: int):
     if slot < 1 or slot > box.slot_capacity:
         return "无效的格子编号", 400
 
+    search_query = request.args.get("q", "").strip()
     component = Component.query.filter_by(box_id=box.id, slot_index=slot).first()
 
     if request.method == "POST":
         action = request.form.get("action", "save")
+        search_query_post = request.form.get("q", "").strip()
+        search_query_effective = search_query_post or search_query
 
         if action == "delete":
             if component:
@@ -1211,6 +1384,8 @@ def edit_component(box_id: int, slot: int):
                     )
                 db.session.delete(component)
                 db.session.commit()
+            if search_query_effective:
+                return redirect(url_for("search_page", q=search_query_effective))
             return redirect(url_for("view_box", box_id=box.id))
 
         if action == "toggle_enable":
@@ -1225,7 +1400,7 @@ def edit_component(box_id: int, slot: int):
                             component=component,
                         )
                     db.session.commit()
-            return redirect(url_for("edit_component", box_id=box.id, slot=slot))
+                    return redirect(url_for("edit_component", box_id=box.id, slot=slot, q=search_query_post))
 
         if action == "toggle_disable":
             if component:
@@ -1239,7 +1414,7 @@ def edit_component(box_id: int, slot: int):
                             component=component,
                         )
                     db.session.commit()
-            return redirect(url_for("edit_component", box_id=box.id, slot=slot))
+                    return redirect(url_for("edit_component", box_id=box.id, slot=slot, q=search_query_post))
 
         part_no = request.form.get("part_no", "").strip()
         name = request.form.get("name", "").strip()
@@ -1256,6 +1431,7 @@ def edit_component(box_id: int, slot: int):
                 slot_code=slot_code_for_box(box, slot),
                 component=component,
                 error=error,
+                search_query=search_query_post,
             )
 
         try:
@@ -1269,6 +1445,7 @@ def edit_component(box_id: int, slot: int):
                 slot_code=slot_code_for_box(box, slot),
                 component=component,
                 error=error,
+                search_query=search_query_post,
             )
 
         old_enabled_qty = 0
@@ -1299,6 +1476,8 @@ def edit_component(box_id: int, slot: int):
             )
 
         db.session.commit()
+        if search_query_effective:
+            return redirect(url_for("search_page", q=search_query_effective))
         return redirect(url_for("view_box", box_id=box.id))
 
     return render_template(
@@ -1307,24 +1486,28 @@ def edit_component(box_id: int, slot: int):
         slot=slot,
         slot_code=slot_code_for_box(box, slot),
         component=component,
+        search_query=search_query,
     )
 
 
-@app.route("/scan")
-def scan_page():
+@app.route("/search")
+def search_page():
     keyword = request.args.get("q", "").strip()
+    notice = request.args.get("notice", "").strip()
+    error = request.args.get("error", "").strip()
     results = []
 
     if keyword:
         raw_results = (
             Component.query.join(Box, Box.id == Component.box_id)
             .filter(
+                Component.is_enabled.is_(True),
                 db.or_(
                     Component.part_no.ilike(f"%{keyword}%"),
                     Component.name.ilike(f"%{keyword}%"),
-                )
+                ),
             )
-            .order_by(Component.part_no.asc())
+            .order_by(Component.part_no.asc(), Component.name.asc())
             .all()
         )
 
@@ -1335,10 +1518,52 @@ def scan_page():
                     "component": c,
                     "box_name": box.name if box else f"盒 {c.box_id}",
                     "slot_code": slot_code_for_box(box, c.slot_index) if box else str(c.slot_index),
+                    "edit_url": url_for("edit_component", box_id=c.box_id, slot=c.slot_index, q=keyword),
                 }
             )
 
-    return render_template("scan.html", keyword=keyword, results=results)
+    return render_template(
+        "search.html",
+        keyword=keyword,
+        results=results,
+        notice=notice,
+        error=error,
+    )
+
+
+@app.route("/component/<int:component_id>/outbound", methods=["POST"])
+def quick_outbound(component_id: int):
+    component = Component.query.get_or_404(component_id)
+    keyword = request.form.get("q", "").strip()
+
+    try:
+        amount = _parse_non_negative_int(request.form.get("amount", "0"), 0)
+    except ValueError:
+        return redirect(url_for("search_page", q=keyword, error="出库数量必须是大于等于 0 的整数"))
+
+    if amount <= 0:
+        return redirect(url_for("search_page", q=keyword, error="出库数量必须大于 0"))
+
+    if not component.is_enabled:
+        return redirect(url_for("search_page", q=keyword, error="该元件已停用，不能出库"))
+
+    if amount > int(component.quantity or 0):
+        return redirect(url_for("search_page", q=keyword, error="出库数量超过当前库存"))
+
+    component.quantity = int(component.quantity or 0) - amount
+    box = Box.query.get(component.box_id)
+    log_inventory_event(
+        event_type="component_outbound",
+        delta=-amount,
+        box=box,
+        component=component,
+        part_no=component.part_no,
+    )
+    db.session.commit()
+
+    slot_code = slot_code_for_box(box, component.slot_index) if box else str(component.slot_index)
+    notice = f"出库成功: {component.part_no} -{amount}（{slot_code}）"
+    return redirect(url_for("search_page", q=keyword, notice=notice))
 
 
 @app.route("/stats")
@@ -1578,33 +1803,6 @@ def clear_stats_logs():
         notice = f"已清除当前筛选({label})统计日志，共 {deleted_count} 条"
 
     return redirect(url_for("stats_page", days=days, box_type=box_type_filter, notice=notice))
-
-
-@app.route("/api/scan")
-def scan_api():
-    code = request.args.get("code", "").strip()
-    if not code:
-        return {"ok": False, "message": "code 不能为空"}, 400
-
-    item = Component.query.filter_by(part_no=code).first()
-    if not item:
-        return {"ok": False, "message": "未找到元件"}, 404
-
-    box = Box.query.get(item.box_id)
-    return {
-        "ok": True,
-        "data": {
-            "id": item.id,
-            "part_no": item.part_no,
-            "name": item.name,
-            "quantity": item.quantity,
-            "box_id": item.box_id,
-            "box_name": box.name if box else None,
-            "slot_index": item.slot_index,
-            "slot_code": slot_code_for_box(box, item.slot_index) if box else str(item.slot_index),
-            "is_enabled": bool(item.is_enabled),
-        },
-    }
 
 
 def bootstrap() -> None:

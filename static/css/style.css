@@ -421,6 +421,34 @@ body {
     gap: var(--space-1);
 }
 
+.type-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-1);
+}
+
+.type-card-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--card-alt);
+    color: var(--muted);
+    text-decoration: none;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.type-card-more:hover {
+    color: var(--accent-press);
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+    background: color-mix(in srgb, var(--card-alt) 76%, var(--accent) 24%);
+}
+
 .catalog-content {
     min-width: 0;
 }
@@ -770,6 +798,16 @@ input[type="checkbox"] {
 
 .search-row input {
     flex: 1;
+}
+
+.search-outbound-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.search-outbound-form input[type="number"] {
+    width: 88px;
 }
 
 .table-wrap {
