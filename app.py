@@ -2,6 +2,8 @@ import os
 import re
 import csv
 import json
+import urllib.error
+import urllib.request
 from copy import deepcopy
 from io import StringIO
 from datetime import datetime, timedelta
@@ -22,6 +24,21 @@ db = SQLAlchemy(app)
 
 LOW_STOCK_THRESHOLD = 5
 BOX_TYPES_OVERRIDE_PATH = os.path.join(DB_DIR, "box_types.json")
+AI_SETTINGS_PATH = os.path.join(DB_DIR, "ai_settings.json")
+AI_SETTINGS_DEFAULT = {
+    "api_url": os.environ.get(
+        "SILICONFLOW_API_URL",
+        "https://api.siliconflow.cn/v1/chat/completions",
+    ),
+    "model": os.environ.get(
+        "SILICONFLOW_MODEL",
+        "Qwen/Qwen2.5-7B-Instruct",
+    ),
+    "api_key": os.environ.get("SILICONFLOW_API_KEY", ""),
+    "timeout": int(os.environ.get("SILICONFLOW_TIMEOUT", "30") or "30"),
+    "restock_threshold": LOW_STOCK_THRESHOLD,
+    "restock_limit": 24,
+}
 
 
 DEFAULT_BOX_TYPES = {
@@ -96,6 +113,56 @@ def _save_box_type_overrides() -> None:
 
 
 _apply_box_type_overrides()
+
+
+def _load_ai_settings() -> dict:
+    settings = dict(AI_SETTINGS_DEFAULT)
+    if not os.path.exists(AI_SETTINGS_PATH):
+        return settings
+
+    try:
+        with open(AI_SETTINGS_PATH, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return settings
+
+    if not isinstance(saved, dict):
+        return settings
+
+    for key in settings.keys():
+        if key in saved:
+            settings[key] = saved[key]
+
+    return settings
+
+
+def _save_ai_settings(settings: dict) -> None:
+    with open(AI_SETTINGS_PATH, "w", encoding="utf-8") as f:
+        json.dump(settings, f, ensure_ascii=False, indent=2)
+
+
+def _get_ai_settings() -> dict:
+    settings = _load_ai_settings()
+
+    try:
+        settings["timeout"] = max(5, int(settings.get("timeout", 30)))
+    except (TypeError, ValueError):
+        settings["timeout"] = 30
+
+    try:
+        settings["restock_threshold"] = max(0, int(settings.get("restock_threshold", LOW_STOCK_THRESHOLD)))
+    except (TypeError, ValueError):
+        settings["restock_threshold"] = LOW_STOCK_THRESHOLD
+
+    try:
+        settings["restock_limit"] = max(1, int(settings.get("restock_limit", 24)))
+    except (TypeError, ValueError):
+        settings["restock_limit"] = 24
+
+    settings["api_url"] = (settings.get("api_url") or "").strip()
+    settings["model"] = (settings.get("model") or "").strip()
+    settings["api_key"] = (settings.get("api_key") or "").strip()
+    return settings
 
 
 class Box(db.Model):
@@ -685,6 +752,107 @@ def build_dashboard_context():
         "category_stats": category_stats,
         "low_stock_items": low_stock_items,
     }
+
+
+def _build_restock_payload(*, limit: int = 20, threshold: int = LOW_STOCK_THRESHOLD) -> dict:
+    boxes = Box.query.all()
+    box_by_id = {box.id: box for box in boxes}
+    enabled_components = Component.query.filter_by(is_enabled=True).all()
+    low_stock_components = [c for c in enabled_components if int(c.quantity or 0) < threshold]
+
+    low_items = []
+    for c in sorted(low_stock_components, key=lambda item: (int(item.quantity or 0), item.name or ""))[:limit]:
+        box = box_by_id.get(c.box_id)
+        box_type = box.box_type if box and box.box_type in BOX_TYPES else "small_28"
+        low_items.append(
+            {
+                "part_no": c.part_no,
+                "name": c.name,
+                "quantity": int(c.quantity or 0),
+                "box_type": box_type,
+                "box_type_label": BOX_TYPES[box_type]["label"],
+                "box_name": box.name if box else f"盒 {c.box_id}",
+                "slot_code": slot_code_for_box(box, c.slot_index) if box else str(c.slot_index),
+            }
+        )
+
+    start_day = datetime.now().date() - timedelta(days=29)
+    outbound_rows = (
+        db.session.query(InventoryEvent.part_no, db.func.sum(-InventoryEvent.delta).label("outbound_qty"))
+        .filter(
+            InventoryEvent.event_type == "component_outbound",
+            InventoryEvent.created_at >= datetime.combine(start_day, datetime.min.time()),
+            InventoryEvent.delta < 0,
+        )
+        .group_by(InventoryEvent.part_no)
+        .order_by(db.func.sum(-InventoryEvent.delta).desc())
+        .limit(20)
+        .all()
+    )
+    outbound_top = [
+        {"part_no": row[0] or "-", "outbound_qty_30d": int(row[1] or 0)}
+        for row in outbound_rows
+    ]
+
+    return {
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "threshold": int(threshold),
+        "low_stock_items": low_items,
+        "top_outbound_30d": outbound_top,
+    }
+
+
+def _call_siliconflow_chat(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    api_url: str,
+    model: str,
+    api_key: str,
+    timeout: int,
+) -> str:
+    api_key = (api_key or "").strip()
+    if not api_key:
+        raise RuntimeError("SILICONFLOW_API_KEY 未配置")
+    if not api_url:
+        raise RuntimeError("AI API URL 未配置")
+    if not model:
+        raise RuntimeError("AI 模型名称未配置")
+
+    payload = {
+        "model": model,
+        "temperature": 0.2,
+        "max_tokens": 700,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        api_url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"AI 服务返回 HTTP {exc.code}: {detail[:200]}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"AI 服务连接失败: {exc.reason}") from exc
+
+    try:
+        data = json.loads(raw)
+        return data["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("AI 返回格式无法解析") from exc
 
 
 @app.route("/")
@@ -1526,6 +1694,222 @@ def search_page():
         "search.html",
         keyword=keyword,
         results=results,
+        notice=notice,
+        error=error,
+    )
+
+
+@app.route("/ai/restock-plan", methods=["POST"])
+def ai_restock_plan():
+    ai_settings = _get_ai_settings()
+    data = _build_restock_payload(
+        limit=ai_settings["restock_limit"],
+        threshold=ai_settings["restock_threshold"],
+    )
+
+    def _empty_plan(summary: str) -> dict:
+        return {
+            "summary": summary,
+            "urgent": [],
+            "this_week": [],
+            "defer": [],
+        }
+
+    def _normalize_item(raw_item: dict) -> dict:
+        if not isinstance(raw_item, dict):
+            return {
+                "part_no": "-",
+                "name": "未命名元件",
+                "suggest_qty": "待确认",
+                "reason": "AI 返回项格式异常",
+            }
+        return {
+            "part_no": str(raw_item.get("part_no", "-") or "-").strip() or "-",
+            "name": str(raw_item.get("name", "未命名元件") or "未命名元件").strip(),
+            "suggest_qty": str(raw_item.get("suggest_qty", "待确认") or "待确认").strip(),
+            "reason": str(raw_item.get("reason", "") or "").strip() or "无",
+        }
+
+    def _normalize_plan(raw_plan: dict, default_summary: str) -> dict:
+        if not isinstance(raw_plan, dict):
+            return _empty_plan(default_summary)
+
+        summary = str(raw_plan.get("summary", "") or "").strip() or default_summary
+
+        def to_items(key: str):
+            rows = raw_plan.get(key, [])
+            if not isinstance(rows, list):
+                return []
+            return [_normalize_item(row) for row in rows]
+
+        return {
+            "summary": summary,
+            "urgent": to_items("urgent"),
+            "this_week": to_items("this_week"),
+            "defer": to_items("defer"),
+        }
+
+    def _extract_json_block(raw_text: str) -> str:
+        text = (raw_text or "").strip()
+        if not text:
+            return ""
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\\s*", "", text)
+            text = re.sub(r"\\s*```$", "", text)
+        first = text.find("{")
+        last = text.rfind("}")
+        if first >= 0 and last > first:
+            return text[first : last + 1]
+        return text
+
+    def _build_rule_based_plan() -> dict:
+        threshold = int(data.get("threshold", LOW_STOCK_THRESHOLD))
+        urgent = []
+        this_week = []
+
+        for idx, item in enumerate(data.get("low_stock_items", [])):
+            qty = int(item.get("quantity", 0) or 0)
+            suggest_qty = max(threshold * 2 - qty, 1)
+            row = {
+                "part_no": item.get("part_no", "-") or "-",
+                "name": item.get("name", "未命名元件") or "未命名元件",
+                "suggest_qty": str(suggest_qty),
+                "reason": f"当前库存 {qty}，低于阈值 {threshold}",
+            }
+            if idx < 5:
+                urgent.append(row)
+            else:
+                this_week.append(row)
+
+        return {
+            "summary": "已按规则生成兜底补货建议（AI 输出异常时使用）",
+            "urgent": urgent,
+            "this_week": this_week,
+            "defer": [],
+        }
+
+    if not data["low_stock_items"]:
+        plan = _empty_plan("当前没有低库存元件，暂不需要补货。")
+        return {
+            "ok": True,
+            "suggestion": "当前没有低库存元件，暂不需要补货。",
+            "plan": plan,
+            "data": data,
+        }
+
+    system_prompt = (
+        "你是电子元器件库存助手。"
+        "必须只输出 JSON，不要 Markdown，不要解释文字。"
+        "输出结构必须是: "
+        "{\"summary\":string,\"urgent\":[item],\"this_week\":[item],\"defer\":[item]}。"
+        "item 结构: {\"part_no\":string,\"name\":string,\"suggest_qty\":string,\"reason\":string}。"
+        "各数组允许为空。"
+    )
+    user_prompt = "库存数据如下(JSON):\n" + json.dumps(data, ensure_ascii=False)
+
+    try:
+        suggestion = _call_siliconflow_chat(
+            system_prompt,
+            user_prompt,
+            api_url=ai_settings["api_url"],
+            model=ai_settings["model"],
+            api_key=ai_settings["api_key"],
+            timeout=ai_settings["timeout"],
+        )
+    except RuntimeError as exc:
+        fallback_plan = _build_rule_based_plan()
+        return {
+            "ok": False,
+            "message": str(exc),
+            "plan": fallback_plan,
+            "data": data,
+        }, 400
+
+    parse_warning = ""
+    try:
+        parsed_plan = json.loads(_extract_json_block(suggestion))
+        plan = _normalize_plan(parsed_plan, "已生成 AI 补货建议")
+    except json.JSONDecodeError:
+        plan = _build_rule_based_plan()
+        parse_warning = "AI 返回格式异常，已切换到规则兜底建议。"
+
+    return {
+        "ok": True,
+        "suggestion": suggestion,
+        "plan": plan,
+        "parse_warning": parse_warning,
+        "data": data,
+    }
+
+
+@app.route("/ai/settings", methods=["GET", "POST"])
+def ai_settings_page():
+    settings = _get_ai_settings()
+    error = ""
+    notice = request.args.get("notice", "").strip()
+
+    if request.method == "POST":
+        api_url = request.form.get("api_url", "").strip()
+        model = request.form.get("model", "").strip()
+        api_key = request.form.get("api_key", "").strip()
+
+        try:
+            timeout = int((request.form.get("timeout", "30") or "30").strip())
+            if timeout < 5:
+                raise ValueError
+        except ValueError:
+            error = "超时时间必须是大于等于 5 的整数"
+            timeout = settings["timeout"]
+
+        try:
+            restock_threshold = int((request.form.get("restock_threshold", "5") or "5").strip())
+            if restock_threshold < 0:
+                raise ValueError
+        except ValueError:
+            if not error:
+                error = "低库存阈值必须是大于等于 0 的整数"
+            restock_threshold = settings["restock_threshold"]
+
+        try:
+            restock_limit = int((request.form.get("restock_limit", "24") or "24").strip())
+            if restock_limit < 1:
+                raise ValueError
+        except ValueError:
+            if not error:
+                error = "补货条目数必须是大于等于 1 的整数"
+            restock_limit = settings["restock_limit"]
+
+        if not api_url and not error:
+            error = "API URL 不能为空"
+        if not model and not error:
+            error = "模型名称不能为空"
+
+        if not error:
+            settings = {
+                "api_url": api_url,
+                "model": model,
+                "api_key": api_key,
+                "timeout": timeout,
+                "restock_threshold": restock_threshold,
+                "restock_limit": restock_limit,
+            }
+            _save_ai_settings(settings)
+            return redirect(url_for("ai_settings_page", notice="AI参数已保存"))
+
+        settings.update(
+            {
+                "api_url": api_url,
+                "model": model,
+                "api_key": api_key,
+                "timeout": timeout,
+                "restock_threshold": restock_threshold,
+                "restock_limit": restock_limit,
+            }
+        )
+
+    return render_template(
+        "ai_settings.html",
+        settings=settings,
         notice=notice,
         error=error,
     )
