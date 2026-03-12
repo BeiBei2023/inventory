@@ -76,7 +76,7 @@
 					<h2 id="quick-inbound-title">快速入库</h2>
 					<button class="btn btn-light" type="button" id="close-quick-inbound">关闭</button>
 				</div>
-				<p class="hint">每行一条: 料号, 名称, 数量, 规格, 备注。支持英文逗号或Tab分隔；同料号会自动累加数量。</p>
+				<p class="hint">每行一条: 料号, 名称, 数量, 规格, 备注。支持英文逗号或Tab分隔；检测到同料号或同参数时不会自动合并，需要人工确认。</p>
 				<form method="post" action="{{ url_for('quick_inbound', box_id=box.id) }}">
 					<textarea class="batch-input" name="lines" rows="8" placeholder="10K-0603, 电阻10K 0603, 500, 1%, 常用\n100nF-0603, 电容100nF 0603, 300, 50V X7R, 去耦"></textarea>
 					<p class="hint">建议: part_no 用厂家型号，name 用品类+型号，specification 只写关键参数。</p>
