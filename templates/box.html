@@ -14,7 +14,11 @@
 		</div>
 		<nav class="hero-actions">
 			<a class="btn btn-light" href="{{ url_for('index') }}">返回首页</a>
+			{% if box.box_type == 'bag' %}
+			<a class="btn btn-light" href="{{ url_for('types_page') }}">返回仓库概览</a>
+			{% else %}
 			<a class="btn btn-light" href="{{ url_for('type_page', box_type=box.box_type) }}">返回上一级容器</a>
+			{% endif %}
 			<a class="btn btn-light" href="{{ url_for('search_page') }}">快速搜索</a>
 			<a class="btn btn-light" href="{{ url_for('stats_page') }}">统计页</a>
 			<a class="btn btn-light" href="{{ url_for('export_box_labels_csv', box_id=box.id) }}">导出打标CSV</a>
@@ -31,96 +35,31 @@
 
 		<div class="entry-shell">
 			<section class="entry-main">
-
-		{% if box.box_type == 'bag' %}
-		<section class="panel">
-			<h2>袋装记录</h2>
-			<p class="group-desc">编号前缀: {{ box.slot_prefix }} | 一袋一种器件（同料号会自动合并）</p>
-			<div class="table-wrap">
-				<table>
-					<thead>
-						<tr>
-							<th>袋位编号</th>
-							<th>料号</th>
-							<th>名称</th>
-							<th>数量</th>
-							<th>状态</th>
-							<th>规格</th>
-							<th>操作</th>
-						</tr>
-					</thead>
-					<tbody>
-						{% for row in bag_rows %}
-						{% set c = row.component %}
-						<tr>
-							<td>{{ row.slot_code }}</td>
-							<td>{{ c.part_no }}</td>
-							<td>{{ c.name }}</td>
-							<td>{{ c.quantity }}</td>
-							<td>{% if c.is_enabled %}启用{% else %}停用{% endif %}</td>
-							<td>{{ c.specification or '-' }}</td>
-							<td><a href="{{ url_for('edit_component', box_id=box.id, slot=c.slot_index) }}">编辑</a></td>
-						</tr>
-						{% else %}
-						<tr>
-							<td colspan="6">当前没有袋装记录，请先新增。</td>
-						</tr>
-						{% endfor %}
-					</tbody>
-				</table>
-			</div>
-		</section>
-
-		<section class="panel">
-			<h2>新增单条</h2>
-			<p class="hint">3步完成: 填写料号与名称 -> 填数量 -> 保存到袋装清单（同料号自动合并）</p>
-			<form class="form-grid" method="post" action="{{ url_for('add_bag_item', box_id=box.id) }}">
-				<label>
-					料号 *
-					<input type="text" name="part_no" required placeholder="如 STM32F103C8T6">
-				</label>
-				<label>
-					名称 *
-					<input type="text" name="name" required placeholder="如 MCU STM32F103C8T6">
-				</label>
-				<label>
-					数量
-					<input type="number" min="0" name="quantity" value="0">
-				</label>
-				<label>
-					规格
-					<input type="text" name="specification" placeholder="如 Cortex-M3 / LQFP-48">
-				</label>
-				<label class="full">
-					备注
-					<input type="text" name="note" placeholder="如 LCSC item 9243">
-				</label>
-				<div class="actions full">
-					<button class="btn" type="submit">新增记录</button>
-				</div>
-			</form>
-		</section>
-
-		<section class="panel">
-			<h2>批量新增</h2>
-			<p class="hint">每行一条, 格式: 料号, 名称, 数量, 规格, 备注。可用英文逗号或 Tab 分隔；同料号自动合并。</p>
-			<form method="post" action="{{ url_for('add_bag_items_batch', box_id=box.id) }}">
-				<textarea class="batch-input" name="lines" rows="8" placeholder="10K-0603, 贴片电阻10K, 500, 0603, 常用\n100nF-0603, 电容100nF, 300, 0603, X7R"></textarea>
-				<p class="hint">建议格式: 名称尽量写品类+型号；规格只留关键参数。</p>
-				<div class="actions">
-					<button class="btn" type="submit">批量导入</button>
-				</div>
-			</form>
-		</section>
-		{% else %}
 		<p class="group-desc">容量: {{ box.slot_capacity }} 位 | 编号范围: {{ slot_range }}</p>
-		<section class="slot-grid{% if box.box_type == 'small_28' %} slot-grid-28-fixed{% endif %}{% if box.box_type == 'medium_14' %} slot-grid-14-fixed{% endif %}{% if box.slot_capacity <= 4 %} slot-grid-bag{% endif %}">
+		<div class="slot-toolbar">
+			<button class="btn btn-light" type="button" id="slot-density-toggle" aria-pressed="false">切换到精简模式</button>
+		</div>
+		<section class="slot-grid{% if box.box_type == 'small_28' %} slot-grid-28-fixed{% endif %}{% if box.box_type == 'medium_14' %} slot-grid-14-fixed{% endif %}{% if box.box_type == 'bag' %} slot-grid-bag-fixed{% elif box.slot_capacity <= 4 %} slot-grid-bag{% endif %}">
 			{% for item in slots %}
 			<a class="slot {% if item.component %}filled{% endif %}{% if item.component and item.component.quantity < low_stock_threshold %} low-stock{% endif %}" href="{{ url_for('edit_component', box_id=box.id, slot=item.slot) }}">
 				<span class="slot-no">{{ item.slot_code }}</span>
 				{% if item.component %}
+				<small class="slot-part" title="{{ item.component.part_no }}">{{ item.component.part_no }}</small>
 				<small class="slot-name" title="{{ item.component.name }}"><span class="slot-name-text">{{ item.component.name }}</span></small>
+				<div class="slot-details">
+					{% if item.spec_fields.package %}
+					<small class="slot-field" title="封装">封装: {{ item.spec_fields.package }}</small>
+					{% endif %}
+					{% if item.spec_fields.usage %}
+					<small class="slot-field" title="用途/分类">用途: {{ item.spec_fields.usage }}</small>
+					{% endif %}
+				</div>
 				<small class="slot-meta">数量: {{ item.component.quantity }}</small>
+				<div class="slot-details">
+					{% if item.lcsc_code %}
+					<small class="slot-lcsc" title="点击复制立创编号" data-copy="{{ item.lcsc_code }}">编号: {{ item.lcsc_code }}</small>
+					{% endif %}
+				</div>
 				{% if item.component.quantity < low_stock_threshold %}
 				<small class="slot-alert">低库存预警</small>
 				{% endif %}
@@ -147,11 +86,25 @@
 				</form>
 			</div>
 		</div>
-		{% endif %}
 			</section>
 
 			<aside class="entry-sidebar">
-				{% if box.box_type != 'bag' %}
+				{% if box.box_type == 'bag' %}
+				<section class="panel quick-inbound-panel">
+					<h2>袋位设置</h2>
+					<p class="hint">袋装清单是固定大容器，但袋位数量可以按实际需要调整。</p>
+					<form class="form-grid" method="post" action="{{ url_for('update_bag_capacity', box_id=box.id) }}">
+						<label>
+							袋位数量
+							<input type="number" name="slot_capacity" min="1" value="{{ box.slot_capacity }}">
+						</label>
+						<div class="actions full">
+							<button class="btn" type="submit">更新袋位数量</button>
+						</div>
+					</form>
+				</section>
+				{% endif %}
+
 				<section class="panel quick-inbound-panel">
 					<h2>快速入库</h2>
 					<div class="card-actions quick-inbound-entry">
@@ -159,7 +112,6 @@
 					</div>
 					<p class="hint">弹窗录入，不占主页面空间。</p>
 				</section>
-				{% endif %}
 
 				<section class="panel entry-guide">
 					<h2>轻量入库规范</h2>
@@ -179,6 +131,32 @@
 		</div>
 	</main>
 	<script>
+		(function () {
+			var grid = document.querySelector('.slot-grid');
+			var toggleBtn = document.getElementById('slot-density-toggle');
+			if (!grid || !toggleBtn) {
+				return;
+			}
+
+			var storageKey = 'slot-density-mode';
+			var mode = window.localStorage.getItem(storageKey) || 'detailed';
+
+			function applyMode(nextMode) {
+				var compact = nextMode === 'compact';
+				grid.classList.toggle('compact', compact);
+				toggleBtn.textContent = compact ? '切换到详细模式' : '切换到精简模式';
+				toggleBtn.setAttribute('aria-pressed', compact ? 'true' : 'false');
+			}
+
+			applyMode(mode);
+
+			toggleBtn.addEventListener('click', function () {
+				mode = mode === 'compact' ? 'detailed' : 'compact';
+				window.localStorage.setItem(storageKey, mode);
+				applyMode(mode);
+			});
+		})();
+
 		(function () {
 			var openBtn = document.getElementById('open-quick-inbound');
 			var closeBtn = document.getElementById('close-quick-inbound');
@@ -213,6 +191,30 @@
 				if (event.key === 'Escape' && !modal.hidden) {
 					closeModal();
 				}
+			});
+		})();
+
+		(function () {
+			var codeNodes = document.querySelectorAll('.slot-lcsc[data-copy]');
+			if (!codeNodes.length) {
+				return;
+			}
+
+			codeNodes.forEach(function (node) {
+				node.addEventListener('click', function (event) {
+					event.preventDefault();
+					event.stopPropagation();
+					var text = (node.getAttribute('data-copy') || '').trim();
+					if (!text || !navigator.clipboard || !navigator.clipboard.writeText) {
+						return;
+					}
+					navigator.clipboard.writeText(text).then(function () {
+						node.classList.add('copied');
+						window.setTimeout(function () {
+							node.classList.remove('copied');
+						}, 900);
+					});
+				});
 			});
 		})();
 	</script>

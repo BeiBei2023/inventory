@@ -105,6 +105,7 @@ $env:SILICONFLOW_MODEL="Qwen/Qwen2.5-7B-Instruct"
 - `袋装清单`：表格视图，支持单条新增和批量新增。
 - `袋装清单` 仅使用编号前缀（如 `BAG`），不设置编号范围。
 - `28格/14格` 支持快速入库：多行粘贴后自动分配空位。
+- `28格/14格/自定义容器` 支持立创编号入库：进入对应格位编辑页后输入编号，自动拉取商品基础信息并写入当前格位。
 - 支持按当前盒子导出打标 CSV（仅导出启用记录），可用于热敏打标机导入。
 - 打标 CSV 列名为中英双语格式（如 `料号(part_no)`、`备注(note)`），便于直接识别。
 
@@ -140,7 +141,23 @@ $env:SILICONFLOW_MODEL="Qwen/Qwen2.5-7B-Instruct"
 ### 3.7 AI 参数设置 `/ai/settings`
 
 - 支持页面内编辑：`API URL / 模型名称 / API Key / 超时 / 低库存阈值 / 建议条目上限`。
+- 支持页面内编辑立创接口参数：`Base URL / Path / API Key / Header / Prefix / 请求编号字段 / 超时`。
 - 保存后立即生效，无需改代码。
+
+### 3.8 立创编号入库 `/edit/<box_id>/<slot>/lcsc-import`
+
+- 请求方式：`POST`
+- 表单字段：
+	- `lcsc_product_id`：立创商品编号（默认按文档使用整数 `productId`）
+	- `quantity`：写入数量
+- 导入逻辑：
+	- `part_no` <- `productModel`（兜底 `productCode`）
+	- `name` <- `productName`
+	- `specification` <- `brandName / encapStandard / catalogName`
+	- `note` <- `LCSC productCode + productId`
+- 鉴权支持：
+	- `JOP签名`（推荐，示例中的 `app_id/access_key/secret_key`）
+	- `简单Header API Key`（兼容模式）
 
 ## 4. 袋装批量新增格式
 

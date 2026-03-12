@@ -27,6 +27,7 @@
 
         <section class="panel">
             <form class="form-grid" method="post">
+                <h2 class="full">AI补货建议参数</h2>
                 <label>
                     API URL *
                     <input type="text" name="api_url" required value="{{ settings.api_url }}" placeholder="https://api.siliconflow.cn/v1/chat/completions">
@@ -51,6 +52,27 @@
                     建议条目上限
                     <input type="number" name="restock_limit" min="1" value="{{ settings.restock_limit }}">
                 </label>
+
+                <h2 class="full">立创商品信息接口参数</h2>
+                <p class="hint full">固定 Base URL: <code>https://open-api.jlc.com</code></p>
+                <p class="hint full">固定请求路径: <code>/lcsc/openapi/sku/product/basic</code></p>
+                <label class="full">
+                    app_id
+                    <input type="text" name="lcsc_app_id" value="{{ settings.lcsc_app_id }}" placeholder="JOP appid">
+                </label>
+                <label>
+                    access_key
+                    <input type="text" name="lcsc_access_key" value="{{ settings.lcsc_access_key }}" placeholder="JOP accesskey">
+                </label>
+                <label>
+                    secret_key
+                    <input type="text" name="lcsc_secret_key" value="{{ settings.lcsc_secret_key }}" placeholder="JOP secretkey">
+                </label>
+                <label>
+                    立创接口超时（秒）
+                    <input type="number" name="lcsc_timeout" min="5" value="{{ settings.lcsc_timeout }}">
+                </label>
+                <p class="hint full">输入 C 编号（如 <code>C23186</code>）时，系统按 <code>productCode</code> 查询；输入纯数字时按 <code>productId</code> 查询。</p>
                 <div class="actions full">
                     <button class="btn" type="submit">保存参数</button>
                     <a class="btn btn-light" href="{{ url_for('types_page') }}">取消</a>

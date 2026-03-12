@@ -60,7 +60,6 @@
 						<span class="group-desc">{{ meta.default_desc }}</span>
 					</div>
 
-					{% if key != 'bag' %}
 					<form class="new-box-form" method="post" action="{{ url_for('create_box') }}" {% if loop.first %}id="quick-add"{% endif %}>
 						<input type="hidden" name="box_type" value="{{ key }}">
 						{% if separate_mode %}<input type="hidden" name="return_to_type" value="{{ current_box_type }}">{% endif %}
@@ -75,19 +74,13 @@
 						<button class="btn" type="submit">新增盒子</button>
 						<span class="hint suggest-preview"></span>
 					</form>
-					{% else %}
-					<p class="hint">袋装清单为固定容器（大盒），不需要新增盒子。</p>
-					{% endif %}
 
 					<section class="box-list">
 						{% for item in groups[key] %}
 						<article class="box-card">
 							<h4>{{ item.box.name }}</h4>
 							<p>{{ item.box.description or '暂无描述' }}</p>
-							{% if item.box.box_type == 'bag' %}
-							<p>编号前缀: {{ item.box.slot_prefix }} | 袋装清单不使用范围</p>
-							<p>已记录: {{ item.used_count }} 项</p>
-							{% elif item.box.box_type == 'custom' %}
+							{% if item.box.box_type == 'custom' %}
 							<p>格数: {{ item.box.slot_capacity }} | 编号前缀: {{ item.box.slot_prefix }} | 范围: {{ item.slot_range }}</p>
 							<p>已启用: {{ item.used_count }}/{{ item.box.slot_capacity }}</p>
 							{% else %}
@@ -97,12 +90,10 @@
 
 							<div class="card-actions">
 								<a class="btn" href="{{ url_for('view_box', box_id=item.box.id) }}">进入列表</a>
-								{% if item.box.box_type != 'bag' %}
 								<form method="post" action="{{ url_for('delete_box', box_id=item.box.id) }}" onsubmit="return confirm('确认删除这个盒子及其内部记录吗？')">
 									{% if separate_mode %}<input type="hidden" name="return_to_type" value="{{ current_box_type }}">{% endif %}
 									<button class="btn btn-danger" type="submit">删除</button>
 								</form>
-								{% endif %}
 							</div>
 
 							<details class="box-overview">

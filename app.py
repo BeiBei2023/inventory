@@ -2,7 +2,14 @@ import os
 import re
 import csv
 import json
+import hmac
+import base64
+import random
+import string
+import hashlib
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from copy import deepcopy
 from io import StringIO
@@ -25,6 +32,8 @@ db = SQLAlchemy(app)
 LOW_STOCK_THRESHOLD = 5
 BOX_TYPES_OVERRIDE_PATH = os.path.join(DB_DIR, "box_types.json")
 AI_SETTINGS_PATH = os.path.join(DB_DIR, "ai_settings.json")
+LCSC_BASE_URL = "https://open-api.jlc.com"
+LCSC_BASIC_PATH = "/lcsc/openapi/sku/product/basic"
 AI_SETTINGS_DEFAULT = {
     "api_url": os.environ.get(
         "SILICONFLOW_API_URL",
@@ -38,6 +47,10 @@ AI_SETTINGS_DEFAULT = {
     "timeout": int(os.environ.get("SILICONFLOW_TIMEOUT", "30") or "30"),
     "restock_threshold": LOW_STOCK_THRESHOLD,
     "restock_limit": 24,
+    "lcsc_timeout": int(os.environ.get("LCSC_TIMEOUT", "20") or "20"),
+    "lcsc_app_id": os.environ.get("LCSC_APP_ID", ""),
+    "lcsc_access_key": os.environ.get("LCSC_ACCESS_KEY", ""),
+    "lcsc_secret_key": os.environ.get("LCSC_SECRET_KEY", ""),
 }
 
 
@@ -62,7 +75,7 @@ DEFAULT_BOX_TYPES = {
     },
     "bag": {
         "label": "袋装清单",
-        "default_capacity": 1,
+        "default_capacity": 28,
         "default_desc": "一袋一种器件，按清单管理",
         "default_prefix": "BAG",
     },
@@ -93,8 +106,8 @@ def _apply_box_type_overrides() -> None:
                 continue
             BOX_TYPES[key][field] = value[field]
 
-    # Keep bag list capacity fixed by domain rule.
-    BOX_TYPES["bag"]["default_capacity"] = 1
+    # Keep bag container capacity fixed by domain rule.
+    BOX_TYPES["bag"]["default_capacity"] = 28
 
 
 def _save_box_type_overrides() -> None:
@@ -159,10 +172,194 @@ def _get_ai_settings() -> dict:
     except (TypeError, ValueError):
         settings["restock_limit"] = 24
 
+    try:
+        settings["lcsc_timeout"] = max(5, int(settings.get("lcsc_timeout", 20)))
+    except (TypeError, ValueError):
+        settings["lcsc_timeout"] = 20
+
     settings["api_url"] = (settings.get("api_url") or "").strip()
     settings["model"] = (settings.get("model") or "").strip()
     settings["api_key"] = (settings.get("api_key") or "").strip()
+    settings["lcsc_base_url"] = LCSC_BASE_URL
+    settings["lcsc_basic_path"] = LCSC_BASIC_PATH
+    settings["lcsc_app_id"] = (settings.get("lcsc_app_id") or "").strip()
+    settings["lcsc_access_key"] = (settings.get("lcsc_access_key") or "").strip()
+    settings["lcsc_secret_key"] = (settings.get("lcsc_secret_key") or "").strip()
     return settings
+
+
+def _generate_nonce(length: int = 32) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(random.choice(alphabet) for _ in range(length))
+
+
+def _generate_jop_signature(method: str, path: str, timestamp: str, nonce: str, post_data: str, secret_key: str) -> str:
+    string_to_sign = f"{method}\n{path}\n{timestamp}\n{nonce}\n{post_data}\n"
+    digest = hmac.new(
+        secret_key.encode("utf-8"),
+        string_to_sign.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    return base64.b64encode(digest).decode("utf-8")
+
+
+def _extract_lcsc_product_id_from_input(raw_identifier: str) -> int | None:
+    text = (raw_identifier or "").strip()
+    if not text:
+        return None
+
+    # Accept full item detail URL and extract /23913.html.
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except ValueError:
+        parsed = None
+
+    if parsed and parsed.netloc:
+        path = parsed.path or ""
+        m = re.search(r"/(\d+)\.html$", path)
+        if m:
+            return int(m.group(1))
+
+    return None
+
+
+def _fetch_lcsc_product_basic(product_identifier: str, settings: dict) -> dict:
+    raw_identifier = (product_identifier or "").strip()
+    if not raw_identifier:
+        raise RuntimeError("立创商品链接不能为空")
+
+    product_id_from_input = _extract_lcsc_product_id_from_input(raw_identifier)
+    if product_id_from_input is None:
+        raise RuntimeError("请输入立创商品详情页链接，例如 https://item.szlcsc.com/23913.html")
+
+    app_id = settings.get("lcsc_app_id", "").strip()
+    access_key = settings.get("lcsc_access_key", "").strip()
+    secret_key = settings.get("lcsc_secret_key", "").strip()
+    if not app_id or not access_key or not secret_key:
+        raise RuntimeError("立创 JOP 鉴权参数不完整，请填写 app_id/access_key/secret_key")
+
+    timeout = int(settings.get("lcsc_timeout", 20))
+    def request_openapi(payload: dict) -> dict:
+        post_data_str = json.dumps(payload, ensure_ascii=False)
+        timestamp = str(int(time.time()))
+        nonce = _generate_nonce(32)
+        signature = _generate_jop_signature(
+            "POST",
+            LCSC_BASIC_PATH,
+            timestamp,
+            nonce,
+            post_data_str,
+            secret_key,
+        )
+        headers = {
+            "Content-Type": "application/json; utf-8",
+            "Authorization": (
+                f'JOP appid="{app_id}",accesskey="{access_key}",'
+                f'timestamp="{timestamp}",nonce="{nonce}",signature="{signature}"'
+            ),
+        }
+
+        endpoint = LCSC_BASE_URL + LCSC_BASIC_PATH
+        req = urllib.request.Request(
+            endpoint,
+            data=post_data_str.encode("utf-8"),
+            method="POST",
+            headers=headers,
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"立创接口调用失败: HTTP {exc.code} {detail[:180]}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"立创接口调用失败: 连接失败 {exc.reason}") from exc
+
+        try:
+            response = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("立创接口返回非 JSON 数据") from exc
+
+        code = response.get("code")
+        successful = response.get("successful", False)
+        if code != 200 and not successful:
+            message = str(response.get("message", "立创接口调用失败") or "立创接口调用失败")
+            raise RuntimeError(f"立创接口调用失败: code={code}, message={message}")
+
+        data = response.get("data") or {}
+        items = data.get("productBasicInfoVOList") or []
+        if not items:
+            raise RuntimeError("未查询到商品信息，请检查编号是否正确")
+        return items[0]
+
+    return request_openapi({"productId": product_id_from_input})
+
+
+def _map_lcsc_product_to_component(product: dict) -> dict:
+    product_model = str(product.get("productModel") or "").strip()
+    product_code = str(product.get("productCode") or "").strip()
+    product_id = product.get("productId")
+    part_no = product_model or product_code or (str(product_id) if product_id is not None else "")
+    name = str(product.get("productName") or "").strip() or part_no or "未命名元件"
+
+    brand_name = str(product.get("brandName") or "").strip()
+    encap_standard = str(product.get("encapStandard") or "").strip()
+    catalog_name = str(product.get("catalogName") or "").strip()
+
+    # Prefer concise, searchable spec fields.
+    spec_parts = [brand_name, encap_standard, catalog_name]
+    specification = " / ".join([p for p in spec_parts if p])
+
+    arrange_map = {
+        "biandai": "编带",
+        "bianpai": "编排",
+        "daizhuang": "袋装",
+        "guanzhuang": "管装",
+        "hezhuang": "盒装",
+        "juan": "卷装",
+        "kun": "捆装",
+        "tuopan": "托盘",
+        "xiangzhuang": "箱装",
+    }
+    unit_map = {
+        "pan": "圆盘",
+        "bao": "包",
+        "ben": "本",
+        "dai": "袋",
+        "guan": "管",
+        "he": "盒",
+        "juan": "卷",
+        "kun": "捆",
+        "mi": "米",
+        "tuopan": "托盘",
+        "xiang": "箱",
+    }
+
+    product_arrange_raw = str(product.get("productArrange") or "").strip().lower()
+    product_arrange = arrange_map.get(product_arrange_raw, product_arrange_raw)
+    min_packet_number = product.get("minPacketNumber")
+    min_packet_unit_raw = str(product.get("minPacketUnit") or "").strip().lower()
+    min_packet_unit = unit_map.get(min_packet_unit_raw, min_packet_unit_raw)
+
+    note_bits = []
+    if product_code:
+        note_bits.append(f"LCSC {product_code}")
+    if product_id is not None:
+        note_bits.append(f"ID {product_id}")
+    if product_arrange:
+        note_bits.append(f"编排 {product_arrange}")
+    if min_packet_number:
+        unit_suffix = min_packet_unit or ""
+        note_bits.append(f"最小包装 {min_packet_number}{unit_suffix}")
+    note = " | ".join(note_bits)
+
+    return {
+        "part_no": part_no,
+        "name": name,
+        "specification": specification,
+        "note": note,
+    }
 
 
 class Box(db.Model):
@@ -256,8 +453,6 @@ def slot_code_for_box(box: Box, slot_index: int) -> str:
 
 
 def slot_range_label(box: Box) -> str:
-    if box.box_type == "bag":
-        return box.slot_prefix or BOX_TYPES["bag"]["default_prefix"]
     start_code = slot_code_for_box(box, 1)
     end_code = slot_code_for_box(box, box.slot_capacity)
     return f"{start_code}-{end_code}"
@@ -290,16 +485,69 @@ def infer_base_name(box: Box) -> str:
     return base or box.name
 
 
+def _extract_lcsc_code_from_text(text: str) -> str:
+    raw = (text or "").upper()
+    match = re.search(r"\bC\d{3,}\b", raw)
+    return match.group(0) if match else ""
+
+
+def _parse_slot_spec_fields(specification: str) -> dict:
+    parts = [p.strip() for p in (specification or "").split("/") if p.strip()]
+    return {
+        "brand": parts[0] if len(parts) >= 1 else "",
+        "package": parts[1] if len(parts) >= 2 else "",
+        "usage": parts[2] if len(parts) >= 3 else "",
+    }
+
+
+def _parse_note_detail_fields(note: str) -> dict:
+    raw = (note or "")
+    lcsc_code = _extract_lcsc_code_from_text(raw)
+
+    product_id = ""
+    id_match = re.search(r"\b(?:ID|productId)\s*(\d+)\b", raw, flags=re.IGNORECASE)
+    if id_match:
+        product_id = id_match.group(1)
+
+    arrange = ""
+    arrange_match = re.search(r"编排\s*([^|]+)", raw)
+    if arrange_match:
+        arrange = arrange_match.group(1).strip()
+
+    min_pack = ""
+    min_pack_match = re.search(r"最小包装\s*([^|]+)", raw)
+    if min_pack_match:
+        min_pack = min_pack_match.group(1).strip()
+
+    return {
+        "lcsc_code": lcsc_code,
+        "product_id": product_id,
+        "arrange": arrange,
+        "min_pack": min_pack,
+    }
+
+
 def slot_data_for_box(box: Box):
     components = Component.query.filter_by(box_id=box.id).all()
     slot_map = {c.slot_index: c for c in components}
     slots = []
     for slot in range(1, box.slot_capacity + 1):
+        component = slot_map.get(slot)
+        lcsc_code = _extract_lcsc_code_from_text(component.note if component else "")
+        if not lcsc_code and component:
+            lcsc_code = _extract_lcsc_code_from_text(component.part_no)
+        spec_fields = _parse_slot_spec_fields(component.specification) if component else {
+            "brand": "",
+            "package": "",
+            "usage": "",
+        }
         slots.append(
             {
                 "slot": slot,
                 "slot_code": slot_code_for_box(box, slot),
-                "component": slot_map.get(slot),
+                "component": component,
+                "lcsc_code": lcsc_code,
+                "spec_fields": spec_fields,
             }
         )
     return slots
@@ -356,16 +604,14 @@ def normalize_legacy_data() -> None:
         if box.start_number is None or box.start_number < 0:
             box.start_number = 1
         if box.box_type == "bag":
-            # Bag list is prefix-based and does not use range numbering.
             box.start_number = 1
-            box.name = f"袋装清单 {box.slot_prefix}"
+            box.name = "袋装清单"
 
-    # Keep bag list as a fixed container; create one if missing.
     if not Box.query.filter_by(box_type="bag").first():
         default_meta = BOX_TYPES["bag"]
         db.session.add(
             Box(
-                name=f"袋装清单 {default_meta['default_prefix']}",
+                name="袋装清单",
                 description=default_meta["default_desc"],
                 box_type="bag",
                 slot_capacity=default_meta["default_capacity"],
@@ -375,6 +621,53 @@ def normalize_legacy_data() -> None:
         )
 
     db.session.commit()
+
+
+def get_fixed_bag_box() -> Box:
+    bag_box = Box.query.filter_by(box_type="bag").order_by(Box.id.asc()).first()
+    if bag_box:
+        return bag_box
+
+    meta = BOX_TYPES["bag"]
+    bag_box = Box(
+        name="袋装清单",
+        description=meta["default_desc"],
+        box_type="bag",
+        slot_capacity=meta["default_capacity"],
+        slot_prefix=meta["default_prefix"],
+        start_number=1,
+    )
+    db.session.add(bag_box)
+    db.session.commit()
+    return bag_box
+
+
+@app.route("/box/<int:box_id>/bag-capacity", methods=["POST"])
+def update_bag_capacity(box_id: int):
+    box = Box.query.get_or_404(box_id)
+    if box.box_type != "bag":
+        return bad_request("当前容器不是袋装清单", box.box_type)
+
+    try:
+        slot_capacity = _parse_non_negative_int(request.form.get("slot_capacity", ""), box.slot_capacity)
+    except ValueError:
+        return render_box_page(box, error="袋位数量必须是大于等于 1 的整数")
+
+    if slot_capacity < 1:
+        return render_box_page(box, error="袋位数量必须是大于等于 1 的整数")
+
+    max_used_slot = (
+        db.session.query(db.func.max(Component.slot_index))
+        .filter_by(box_id=box.id)
+        .scalar()
+        or 0
+    )
+    if max_used_slot > slot_capacity:
+        return render_box_page(box, error=f"袋位数量不能小于已使用位置 {max_used_slot}")
+
+    box.slot_capacity = slot_capacity
+    db.session.commit()
+    return redirect(url_for("view_box", box_id=box.id, notice="袋位数量已更新"))
 
 
 def make_overview_rows(box: Box):
@@ -473,12 +766,10 @@ def bad_request(message: str, box_type: str = ""):
 
 def render_box_page(box: Box, error: str = "", notice: str = ""):
     slots = slot_data_for_box(box)
-    bag_rows = bag_rows_for_box(box) if box.box_type == "bag" else []
     return render_template(
         "box.html",
         box=box,
         slots=slots,
-        bag_rows=bag_rows,
         box_types=BOX_TYPES,
         slot_range=slot_range_label(box),
         low_stock_threshold=LOW_STOCK_THRESHOLD,
@@ -488,9 +779,6 @@ def render_box_page(box: Box, error: str = "", notice: str = ""):
 
 
 def _next_empty_slot_index(box: Box, occupied_slots: set[int]):
-    if box.box_type == "bag":
-        return (max(occupied_slots) if occupied_slots else 0) + 1
-
     for idx in range(1, box.slot_capacity + 1):
         if idx not in occupied_slots:
             return idx
@@ -946,6 +1234,9 @@ def type_page(box_type: str):
     if box_type not in BOX_TYPES:
         return bad_request("无效盒子类型", "")
 
+    if box_type == "bag":
+        return render_box_page(get_fixed_bag_box())
+
     dashboard = build_dashboard_context()
 
     return render_template(
@@ -970,8 +1261,8 @@ def create_box():
 
     if box_type not in BOX_TYPES:
         return bad_request("无效盒子类型", box_type)
-    if box_type == "bag" and Box.query.filter_by(box_type="bag").first():
-        return bad_request("袋装清单为固定容器，无需新增盒子", box_type)
+    if box_type == "bag":
+        return redirect(url_for("type_page", box_type="bag"))
     if not base_name:
         return bad_request("盒子名称不能为空", box_type)
 
@@ -1109,7 +1400,7 @@ def update_box(box_id: int):
 def delete_box(box_id: int):
     box = Box.query.get_or_404(box_id)
     if box.box_type == "bag":
-        return bad_request("袋装清单为固定容器，不能删除", box.box_type)
+        return bad_request("袋装清单为固定大容器，不能删除", box.box_type)
     enabled_sum = (
         db.session.query(db.func.sum(Component.quantity))
         .filter_by(box_id=box.id, is_enabled=True)
@@ -1204,6 +1495,13 @@ def export_box_labels_csv(box_id: int):
             "位置编号(slot_code)",
             "料号(part_no)",
             "名称(name)",
+            "品牌(brand)",
+            "封装(package)",
+            "用途(usage)",
+            "立创编号(lcsc_code)",
+            "立创商品ID(lcsc_product_id)",
+            "商品编排(arrange)",
+            "最小包装(min_pack)",
             "规格(specification)",
             "数量(quantity)",
             "位置备注(location)",
@@ -1213,12 +1511,23 @@ def export_box_labels_csv(box_id: int):
 
     for c in rows:
         slot_code = slot_code_for_box(box, c.slot_index)
+        spec_fields = _parse_slot_spec_fields(c.specification)
+        note_fields = _parse_note_detail_fields(c.note)
+        if not note_fields["lcsc_code"]:
+            note_fields["lcsc_code"] = _extract_lcsc_code_from_text(c.part_no)
         writer.writerow(
             [
                 box.name,
                 slot_code,
                 c.part_no or "",
                 c.name or "",
+                spec_fields["brand"],
+                spec_fields["package"],
+                spec_fields["usage"],
+                note_fields["lcsc_code"],
+                note_fields["product_id"],
+                note_fields["arrange"],
+                note_fields["min_pack"],
                 c.specification or "",
                 int(c.quantity or 0),
                 c.location or "",
@@ -1324,9 +1633,6 @@ def quick_inbound(box_id: int):
         by_part_no[part_no] = item
         added_count += 1
         changed = True
-
-    if box.box_type == "bag" and occupied_slots:
-        box.slot_capacity = max(box.slot_capacity, max(occupied_slots))
 
     if changed:
         db.session.commit()
@@ -1534,6 +1840,8 @@ def edit_component(box_id: int, slot: int):
         return "无效的格子编号", 400
 
     search_query = request.args.get("q", "").strip()
+    notice = request.args.get("notice", "").strip()
+    error = request.args.get("error", "").strip()
     component = Component.query.filter_by(box_id=box.id, slot_index=slot).first()
 
     if request.method == "POST":
@@ -1599,6 +1907,7 @@ def edit_component(box_id: int, slot: int):
                 slot_code=slot_code_for_box(box, slot),
                 component=component,
                 error=error,
+                notice=notice,
                 search_query=search_query_post,
             )
 
@@ -1613,6 +1922,7 @@ def edit_component(box_id: int, slot: int):
                 slot_code=slot_code_for_box(box, slot),
                 component=component,
                 error=error,
+                notice=notice,
                 search_query=search_query_post,
             )
 
@@ -1654,7 +1964,67 @@ def edit_component(box_id: int, slot: int):
         slot=slot,
         slot_code=slot_code_for_box(box, slot),
         component=component,
+        error=error,
+        notice=notice,
         search_query=search_query,
+    )
+
+
+@app.route("/edit/<int:box_id>/<int:slot>/lcsc-import", methods=["POST"])
+def lcsc_import_to_edit_slot(box_id: int, slot: int):
+    box = Box.query.get_or_404(box_id)
+    if slot < 1 or slot > box.slot_capacity:
+        return redirect(url_for("edit_component", box_id=box.id, slot=slot, error="目标位置超出当前容器范围"))
+
+    try:
+        quantity = _parse_non_negative_int(request.form.get("quantity", "0"), 0)
+    except ValueError:
+        return redirect(url_for("edit_component", box_id=box.id, slot=slot, error="数量必须是大于等于 0 的整数"))
+
+    settings = _get_ai_settings()
+    product_identifier = request.form.get("lcsc_product_id", "").strip()
+    try:
+        product = _fetch_lcsc_product_basic(product_identifier, settings)
+    except RuntimeError as exc:
+        return redirect(url_for("edit_component", box_id=box.id, slot=slot, error=f"立创导入失败: {exc}"))
+
+    mapped = _map_lcsc_product_to_component(product)
+    if not mapped["part_no"] or not mapped["name"]:
+        return redirect(url_for("edit_component", box_id=box.id, slot=slot, error="立创导入失败: 商品信息缺少料号或名称"))
+
+    component = Component.query.filter_by(box_id=box.id, slot_index=slot).first()
+    old_enabled_qty = int(component.quantity or 0) if component and component.is_enabled else 0
+
+    if component is None:
+        component = Component(box_id=box.id, slot_index=slot)
+        db.session.add(component)
+
+    component.part_no = mapped["part_no"]
+    component.name = mapped["name"]
+    component.specification = mapped["specification"] or None
+    component.note = mapped["note"] or None
+    component.quantity = quantity
+    component.is_enabled = True
+
+    delta = int(component.quantity or 0) - old_enabled_qty
+    if delta:
+        log_inventory_event(
+            event_type="component_save",
+            delta=delta,
+            box=box,
+            component=component,
+            part_no=component.part_no,
+        )
+
+    db.session.commit()
+    slot_code = slot_code_for_box(box, slot)
+    return redirect(
+        url_for(
+            "edit_component",
+            box_id=box.id,
+            slot=slot,
+            notice=f"立创导入成功: {mapped['part_no']} 已写入 {slot_code}",
+        )
     )
 
 
@@ -1852,6 +2222,9 @@ def ai_settings_page():
         api_url = request.form.get("api_url", "").strip()
         model = request.form.get("model", "").strip()
         api_key = request.form.get("api_key", "").strip()
+        lcsc_app_id = request.form.get("lcsc_app_id", "").strip()
+        lcsc_access_key = request.form.get("lcsc_access_key", "").strip()
+        lcsc_secret_key = request.form.get("lcsc_secret_key", "").strip()
 
         try:
             timeout = int((request.form.get("timeout", "30") or "30").strip())
@@ -1879,10 +2252,21 @@ def ai_settings_page():
                 error = "补货条目数必须是大于等于 1 的整数"
             restock_limit = settings["restock_limit"]
 
+        try:
+            lcsc_timeout = int((request.form.get("lcsc_timeout", "20") or "20").strip())
+            if lcsc_timeout < 5:
+                raise ValueError
+        except ValueError:
+            if not error:
+                error = "立创接口超时时间必须是大于等于 5 的整数"
+            lcsc_timeout = settings["lcsc_timeout"]
+
         if not api_url and not error:
             error = "API URL 不能为空"
         if not model and not error:
             error = "模型名称不能为空"
+        if (not lcsc_app_id or not lcsc_access_key or not lcsc_secret_key) and not error:
+            error = "立创接口需要填写 app_id、access_key、secret_key"
 
         if not error:
             settings = {
@@ -1892,6 +2276,12 @@ def ai_settings_page():
                 "timeout": timeout,
                 "restock_threshold": restock_threshold,
                 "restock_limit": restock_limit,
+                "lcsc_base_url": LCSC_BASE_URL,
+                "lcsc_basic_path": LCSC_BASIC_PATH,
+                "lcsc_timeout": lcsc_timeout,
+                "lcsc_app_id": lcsc_app_id,
+                "lcsc_access_key": lcsc_access_key,
+                "lcsc_secret_key": lcsc_secret_key,
             }
             _save_ai_settings(settings)
             return redirect(url_for("ai_settings_page", notice="AI参数已保存"))
@@ -1904,6 +2294,12 @@ def ai_settings_page():
                 "timeout": timeout,
                 "restock_threshold": restock_threshold,
                 "restock_limit": restock_limit,
+                "lcsc_base_url": LCSC_BASE_URL,
+                "lcsc_basic_path": LCSC_BASIC_PATH,
+                "lcsc_timeout": lcsc_timeout,
+                "lcsc_app_id": lcsc_app_id,
+                "lcsc_access_key": lcsc_access_key,
+                "lcsc_secret_key": lcsc_secret_key,
             }
         )
 

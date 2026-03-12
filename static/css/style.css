@@ -660,11 +660,26 @@ body {
     grid-template-columns: repeat(2, minmax(130px, 1fr));
 }
 
+.slot-grid-bag-fixed {
+    grid-template-columns: repeat(7, minmax(88px, 1fr));
+}
+
+.slot-grid-bag-fixed .slot {
+    min-height: 136px;
+    height: 136px;
+}
+
+.slot-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0 var(--space-1);
+}
+
 .slot {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    min-height: 112px;
+    min-height: 136px;
     padding: 10px;
     border-radius: var(--radius);
     text-decoration: none;
@@ -690,6 +705,16 @@ body {
     overflow-wrap: anywhere;
 }
 
+.slot-part {
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0.1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .slot-name-text {
     display: block;
 }
@@ -705,6 +730,41 @@ body {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.slot-details {
+    display: grid;
+    gap: 2px;
+}
+
+.slot-field {
+    font-size: 12px;
+    color: color-mix(in srgb, var(--text) 86%, var(--muted));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.slot-lcsc {
+    width: fit-content;
+    max-width: 100%;
+    font-size: 11px;
+    line-height: 1.2;
+    padding: 3px 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+    background: color-mix(in srgb, var(--accent) 16%, var(--card));
+    color: color-mix(in srgb, var(--accent-press) 75%, var(--text));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: copy;
+    user-select: all;
+}
+
+.slot-lcsc.copied {
+    border-color: var(--accent-press);
+    background: color-mix(in srgb, var(--accent) 26%, var(--card));
 }
 
 .slot-alert {
@@ -769,6 +829,27 @@ body.modal-open {
 .slot-no {
     font-size: 12px;
     color: var(--muted);
+}
+
+.slot-grid.compact .slot {
+    min-height: 96px;
+}
+
+.slot-grid-bag-fixed.compact .slot {
+    min-height: 96px;
+    height: 96px;
+}
+
+.slot-grid.compact .slot-name {
+    max-height: 1.35em;
+}
+
+.slot-grid.compact .slot-spec,
+.slot-grid.compact .slot-lcsc,
+.slot-grid.compact .slot-field,
+.slot-grid.compact .slot-details,
+.slot-grid.compact .slot-alert {
+    display: none;
 }
 
 .form-grid {
