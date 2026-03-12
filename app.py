@@ -989,6 +989,201 @@ def _parse_bulk_line(line: str):
     }
 
 
+def _split_inbound_line_fields(line: str) -> tuple[list[str], list[str]]:
+    """把原始入库行尽量拆分成 5 列。
+
+    中文说明：用户粘贴的数据分隔符不一定统一，这里优先识别逗号/Tab，
+    其次尝试竖线或连续空格，尽量把一行拆成系统可识别的字段。
+    """
+    warnings = []
+    raw = (line or "").strip()
+    if not raw:
+        return ["", "", "", "", ""], warnings
+
+    normalized = raw.replace("，", ",")
+    if "," in normalized or "\t" in normalized:
+        parts = [p.strip() for p in re.split(r"[,\t]", normalized)]
+    elif "|" in normalized:
+        parts = [p.strip() for p in normalized.split("|")]
+        warnings.append("检测到竖线分隔，已自动转换为标准字段")
+    else:
+        parts = [p.strip() for p in re.split(r"\s{2,}", normalized) if p.strip()]
+        warnings.append("未检测到逗号或Tab，已按连续空格尝试拆分")
+
+    if len(parts) > 5:
+        parts = parts[:4] + [" ".join(parts[4:])]
+        warnings.append("字段超过 5 列，已将多余内容合并到备注")
+
+    while len(parts) < 5:
+        parts.append("")
+
+    return parts, warnings
+
+
+def _format_inbound_line(part_no: str, name: str, quantity: int, specification: str, note: str) -> str:
+    safe_quantity = int(quantity or 0)
+    return f"{part_no}, {name}, {safe_quantity}, {specification}, {note}".strip()
+
+
+def _parse_inbound_preview_rows(raw_lines: list[str]) -> list[dict]:
+    rows = []
+
+    for line_no, line in enumerate(raw_lines, start=1):
+        parts, warnings = _split_inbound_line_fields(line)
+        part_no = (parts[0] or "").strip()
+        name = (parts[1] or "").strip()
+        quantity_raw = (parts[2] or "").strip()
+        specification = (parts[3] or "").strip()
+        note = (parts[4] or "").strip()
+
+        errors = []
+        if not part_no:
+            errors.append("缺少料号")
+        if not name:
+            errors.append("缺少名称")
+
+        quantity = 0
+        try:
+            quantity = _parse_non_negative_int(quantity_raw, 0)
+        except ValueError:
+            errors.append("数量格式错误，必须是大于等于 0 的整数")
+
+        rows.append(
+            {
+                "line_no": line_no,
+                "raw": line,
+                "part_no": part_no,
+                "name": name,
+                "quantity": int(quantity),
+                "quantity_raw": quantity_raw,
+                "specification": specification,
+                "note": note,
+                "errors": errors,
+                "warnings": warnings,
+                "is_valid": len(errors) == 0,
+                "normalized_line": _format_inbound_line(part_no, name, quantity, specification, note),
+            }
+        )
+
+    return rows
+
+
+def _extract_json_object_block(raw_text: str) -> str:
+    text = (raw_text or "").strip()
+    if not text:
+        return ""
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\\s*", "", text)
+        text = re.sub(r"\\s*```$", "", text)
+
+    first = text.find("{")
+    last = text.rfind("}")
+    if first >= 0 and last > first:
+        return text[first : last + 1]
+    return text
+
+
+def _normalize_ai_inbound_rows(ai_rows: list, fallback_rows: list[dict]) -> list[dict]:
+    by_line = {row["line_no"]: dict(row) for row in fallback_rows}
+
+    for raw_row in ai_rows or []:
+        if not isinstance(raw_row, dict):
+            continue
+        try:
+            line_no = int(raw_row.get("line_no"))
+        except (TypeError, ValueError):
+            continue
+        if line_no not in by_line:
+            continue
+
+        current = by_line[line_no]
+        part_no = str(raw_row.get("part_no", current["part_no"]) or "").strip()
+        name = str(raw_row.get("name", current["name"]) or "").strip()
+        specification = str(raw_row.get("specification", current["specification"]) or "").strip()
+        note = str(raw_row.get("note", current["note"]) or "").strip()
+
+        quantity = current["quantity"]
+        quantity_candidate = raw_row.get("quantity", current["quantity"])
+        try:
+            quantity = _parse_non_negative_int(str(quantity_candidate), 0)
+        except (TypeError, ValueError):
+            # AI 数量不可信时保留规则解析值，不覆盖。
+            pass
+
+        errors = []
+        if not part_no:
+            errors.append("缺少料号")
+        if not name:
+            errors.append("缺少名称")
+
+        warnings = list(current.get("warnings", []))
+        for w in raw_row.get("warnings", []) if isinstance(raw_row.get("warnings", []), list) else []:
+            text = str(w or "").strip()
+            if text:
+                warnings.append(text)
+
+        current.update(
+            {
+                "part_no": part_no,
+                "name": name,
+                "quantity": int(quantity),
+                "specification": specification,
+                "note": note,
+                "errors": errors,
+                "warnings": warnings,
+                "is_valid": len(errors) == 0,
+                "normalized_line": _format_inbound_line(part_no, name, quantity, specification, note),
+            }
+        )
+
+    return [by_line[idx] for idx in sorted(by_line.keys())]
+
+
+def _ai_enhance_inbound_preview(raw_lines: list[str], mode: str, fallback_rows: list[dict], settings: dict) -> tuple[list[dict], str]:
+    """使用 AI 对规则解析结果做二次修正。
+
+    中文说明：AI 负责“更聪明地拆分和纠错”，但最终仍会做字段约束；
+    如果 AI 不可用或返回异常，自动退回规则解析，不影响使用。
+    """
+    api_key = (settings.get("api_key") or "").strip()
+    api_url = (settings.get("api_url") or "").strip()
+    model = (settings.get("model") or "").strip()
+
+    if not api_key or not api_url or not model:
+        return fallback_rows, "AI 参数未完整配置，已使用规则解析结果"
+
+    numbered_lines = [{"line_no": idx, "raw": line} for idx, line in enumerate(raw_lines, start=1)]
+    system_prompt = (
+        "你是电子元件入库清洗助手。"
+        "必须只输出 JSON，不要 Markdown，不要解释文字。"
+        "请输出对象: {\"rows\":[{\"line_no\":number,\"part_no\":string,\"name\":string,\"quantity\":number,\"specification\":string,\"note\":string,\"warnings\":string[]}]}。"
+        "不要新增或删除行号；每个 line_no 仅返回一条。"
+        "quantity 必须是 >=0 的整数；无法确定时返回 0 并在 warnings 中说明。"
+    )
+    user_prompt = (
+        f"导入模式: {mode}\n"
+        "原始行(JSON):\n"
+        + json.dumps(numbered_lines, ensure_ascii=False)
+        + "\n规则解析参考(JSON):\n"
+        + json.dumps(fallback_rows, ensure_ascii=False)
+    )
+
+    try:
+        suggestion = _call_siliconflow_chat(
+            system_prompt,
+            user_prompt,
+            api_url=api_url,
+            model=model,
+            api_key=api_key,
+            timeout=int(settings.get("timeout", 30)),
+        )
+        parsed = json.loads(_extract_json_object_block(suggestion))
+        ai_rows = parsed.get("rows", []) if isinstance(parsed, dict) else []
+        return _normalize_ai_inbound_rows(ai_rows, fallback_rows), ""
+    except Exception:
+        return fallback_rows, "AI 解析失败，已自动回退到规则解析结果"
+
+
 def log_inventory_event(
     *,
     event_type: str,
@@ -2466,6 +2661,44 @@ def search_page():
         notice=notice,
         error=error,
     )
+
+
+@app.route("/ai/inbound-parse", methods=["POST"])
+def ai_inbound_parse():
+    """AI 入库预处理接口。
+
+    中文说明：
+    1. 输入原始多行文本；
+    2. 返回结构化行数据 + 脏数据识别；
+    3. 仅提供“预处理与预览”，最终入库仍由用户手动确认提交。
+    """
+    raw_text = request.form.get("lines", "")
+    mode = (request.form.get("mode", "box") or "box").strip().lower()
+    if mode not in {"box", "bag"}:
+        mode = "box"
+
+    lines = [line.strip() for line in (raw_text or "").splitlines() if line.strip()]
+    if not lines:
+        return {"ok": False, "message": "请至少输入一行待处理文本"}, 400
+
+    fallback_rows = _parse_inbound_preview_rows(lines)
+    settings = _get_ai_settings()
+    rows, parse_notice = _ai_enhance_inbound_preview(lines, mode, fallback_rows, settings)
+
+    valid_rows = [row for row in rows if row.get("is_valid")]
+    invalid_rows = [row for row in rows if not row.get("is_valid")]
+    normalized_lines = "\n".join([row.get("normalized_line", "") for row in valid_rows if row.get("normalized_line")])
+
+    return {
+        "ok": True,
+        "mode": mode,
+        "total_lines": len(rows),
+        "valid_count": len(valid_rows),
+        "invalid_count": len(invalid_rows),
+        "parse_notice": parse_notice,
+        "rows": rows,
+        "normalized_lines": normalized_lines,
+    }
 
 
 @app.route("/ai/restock-plan", methods=["POST"])
