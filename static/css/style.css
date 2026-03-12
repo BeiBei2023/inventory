@@ -370,6 +370,11 @@ body {
 .side-low-stock-list li {
     border: 1px solid var(--line);
     border-radius: var(--radius);
+.ai-divider {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: var(--space-2) 0;
+}
     padding: 10px;
     display: flex;
     justify-content: space-between;
@@ -486,6 +491,12 @@ body {
     white-space: pre-wrap;
     word-break: break-word;
     font: 13px/1.55 Consolas, "Cascadia Mono", monospace;
+}
+
+.ai-divider {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: var(--space-2) 0;
 }
 
 .ai-plan-groups {
