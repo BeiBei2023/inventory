@@ -16,6 +16,8 @@ env/
 data/*.db
 data/*.sqlite
 data/*.sqlite3
+data/ai_settings.json
+data/box_types.json
 *.db
 *.sqlite
 *.sqlite3
