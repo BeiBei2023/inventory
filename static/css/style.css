@@ -955,6 +955,118 @@ input[type="checkbox"] {
     flex: 1;
 }
 
+.search-row select {
+    min-width: 120px;
+}
+
+.search-examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-top: var(--space-1);
+}
+
+.chip,
+.tag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--card) 84%, var(--card-alt));
+    color: var(--text);
+    font: inherit;
+}
+
+.chip {
+    cursor: pointer;
+}
+
+.chip:hover {
+    border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+    background: color-mix(in srgb, var(--card-alt) 72%, var(--accent) 28%);
+}
+
+.search-analysis {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.search-map,
+.standardize-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+}
+
+.search-map div,
+.standardize-grid > div {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 10px;
+    background: color-mix(in srgb, var(--card) 90%, var(--card-alt));
+}
+
+.search-map p,
+.standardize-grid p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: pre-wrap;
+}
+
+.match-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.tag {
+    min-height: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+.fuzzy-details {
+    margin-top: 6px;
+}
+
+.fuzzy-details summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.fuzzy-details ul {
+    margin: 6px 0 0;
+    padding-left: 16px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.trace-steps {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 6px;
+}
+
+.trace-block {
+    margin: 8px 0 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--card) 88%, var(--card-alt));
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow: auto;
+    font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
+}
+
 .search-outbound-form {
     display: flex;
     gap: 8px;
@@ -1033,6 +1145,16 @@ th {
 .entry-sidebar .entry-guide {
     max-height: calc(100vh - 120px);
     overflow: auto;
+}
+
+.ai-standardize-preview {
+    display: grid;
+    gap: var(--space-1);
+    margin-top: var(--space-1);
+}
+
+.standardize-grid .full {
+    grid-column: 1 / -1;
 }
 
 .guide-list {
@@ -1179,6 +1301,11 @@ th {
 
     .new-box-form,
     .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .search-map,
+    .standardize-grid {
         grid-template-columns: 1fr;
     }
 

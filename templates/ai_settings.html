@@ -10,7 +10,7 @@
     <header class="hero slim">
         <div>
             <h1>AI参数设置</h1>
-            <p>在此修改硅基流动 API 和补货建议参数</p>
+            <p>在此统一配置 AI 补货、自然语言搜索、入库预处理与标签标准化参数</p>
         </div>
         <div class="hero-actions">
             <a class="btn btn-light" href="{{ url_for('types_page') }}">返回仓库概览</a>
@@ -27,7 +27,8 @@
 
         <section class="panel">
             <form class="form-grid" method="post">
-                <h2 class="full">AI补货建议参数</h2>
+                <h2 class="full">通用 AI 参数</h2>
+                <p class="hint full">以下参数会同时用于 AI 入库预处理、自然语言搜索、重复巡检、补货建议、标签与备注标准化。</p>
                 <label>
                     API URL *
                     <input type="text" name="api_url" required value="{{ settings.api_url }}" placeholder="https://api.siliconflow.cn/v1/chat/completions">
