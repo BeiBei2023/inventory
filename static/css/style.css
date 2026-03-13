@@ -618,6 +618,86 @@ body {
     overflow: auto;
 }
 
+.ai-chat-shell {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.ai-chat-messages {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 58vh;
+    overflow: auto;
+    padding-right: 4px;
+}
+
+.ai-chat-item {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--card) 88%, var(--card-alt));
+    padding: var(--space-1) var(--space-2);
+}
+
+.ai-chat-item.user {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.ai-chat-item h3 {
+    margin: 0 0 6px;
+    font-size: 14px;
+}
+
+.ai-chat-item p {
+    margin: 0;
+}
+
+.md-content h1,
+.md-content h2,
+.md-content h3 {
+    margin: 0 0 8px;
+    line-height: 1.35;
+}
+
+.md-content p {
+    margin: 0 0 8px;
+}
+
+.md-content ul {
+    margin: 0 0 8px;
+    padding-left: 20px;
+}
+
+.md-content li {
+    margin: 4px 0;
+}
+
+.md-content .md-code {
+    margin: 8px 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--card) 90%, var(--card-alt));
+    padding: 10px;
+    overflow: auto;
+}
+
+.md-content code {
+    font: 12px/1.45 Consolas, "Cascadia Mono", monospace;
+}
+
+.md-content a {
+    color: var(--accent-press);
+    text-decoration: none;
+}
+
+.md-content a:hover {
+    text-decoration: underline;
+}
+
+.ai-chat-form-wrap {
+    border-top: 1px dashed var(--line);
+    padding-top: var(--space-2);
+}
+
 .box-list {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
