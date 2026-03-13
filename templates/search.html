@@ -15,6 +15,7 @@
         <nav class="hero-actions">
             <a class="btn btn-light" href="{{ url_for('index') }}">返回首页</a>
             <a class="btn btn-light" href="{{ url_for('stats_page') }}">统计页</a>
+            {% include '_account_menu.html' %}
         </nav>
     </header>
 

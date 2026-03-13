@@ -16,6 +16,7 @@
 			<a class="btn btn-light" href="{{ url_for('search_page', q=search_query) if search_query else url_for('search_page') }}">返回快速搜索</a>
 			<a class="btn btn-light" href="{{ url_for('stats_page') }}">统计页</a>
 			<a class="btn btn-light" href="{{ url_for('view_box', box_id=box.id) }}">返回宫格</a>
+			{% include '_account_menu.html' %}
 		</div>
 	</header>
 

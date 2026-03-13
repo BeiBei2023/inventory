@@ -16,6 +16,7 @@
             <a class="btn" href="{{ url_for('type_page', box_type='custom') }}#quick-add">添加容器</a>
             <a class="btn btn-light" href="{{ url_for('search_page') }}">快速搜索</a>
             <a class="btn btn-light" href="{{ url_for('stats_page') }}">统计页</a>
+            {% include '_account_menu.html' %}
         </div>
     </header>
 

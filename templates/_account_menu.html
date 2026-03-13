@@ -1,0 +1,11 @@
+<details class="account-menu">
+    <summary class="btn btn-light">账号：{{ auth_username or '未登录' }}</summary>
+    <div class="account-menu-list" role="menu">
+        <p class="account-menu-meta">登录时间：{{ auth_login_at }}</p>
+        <p class="account-menu-meta">在线时长：{{ auth_online_for }}</p>
+        <p class="account-menu-meta">最后活动：{{ auth_last_active_at }}</p>
+        <p class="account-menu-meta">空闲时长：{{ auth_idle_for }}</p>
+        <a class="account-menu-item" href="{{ url_for('change_password_page') }}" role="menuitem">修改密码</a>
+        <a class="account-menu-item" href="{{ url_for('logout_page') }}" role="menuitem">退出登录</a>
+    </div>
+</details>
