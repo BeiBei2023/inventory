@@ -613,6 +613,11 @@ body {
     background: color-mix(in srgb, var(--card-alt) 76%, var(--accent) 24%);
 }
 
+.log-viewer {
+    max-height: 70vh;
+    overflow: auto;
+}
+
 .box-list {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));

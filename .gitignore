@@ -18,6 +18,7 @@ data/*.sqlite
 data/*.sqlite3
 data/ai_settings.json
 data/box_types.json
+data/*.log
 *.db
 *.sqlite
 *.sqlite3

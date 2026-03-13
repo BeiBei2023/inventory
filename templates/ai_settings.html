@@ -46,6 +46,7 @@
                     超时（秒）
                     <input type="number" name="timeout" min="5" value="{{ settings.timeout }}">
                 </label>
+                <p class="hint full">若使用较慢模型（如 GLM-5、较大推理模型）生成补货建议超时，可先将这里调到 60-90 秒再重试。</p>
                 <label>
                     低库存阈值
                     <input type="number" name="restock_threshold" min="0" value="{{ settings.restock_threshold }}">
