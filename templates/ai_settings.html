@@ -46,6 +46,14 @@
                     超时（秒）
                     <input type="number" name="timeout" min="5" value="{{ settings.timeout }}">
                 </label>
+                <label>
+                    聊天最大输出 Token
+                    <input type="number" name="chat_max_tokens" min="256" value="{{ settings.chat_max_tokens }}">
+                </label>
+                <label class="full">
+                    <input type="checkbox" name="chat_stream_enabled" value="1" {% if settings.chat_stream_enabled %}checked{% endif %}>
+                    启用聊天流式输出（边生成边展示）
+                </label>
                 <p class="hint full">若使用较慢模型（如 GLM-5、较大推理模型）生成补货建议超时，可先将这里调到 60-90 秒再重试。</p>
                 <label>
                     低库存阈值

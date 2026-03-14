@@ -3,6 +3,8 @@
   "model": "Pro/moonshotai/Kimi-K2.5",
   "api_key": "sk-pekgnbdvwgydxzteabnykswjadkitoopwcekmksydfoslmlo",
   "timeout": 120,
+  "chat_max_tokens": 4096,
+  "chat_stream_enabled": true,
   "restock_threshold": 2,
   "restock_limit": 24,
   "lcsc_base_url": "https://open-api.jlc.com",
